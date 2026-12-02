@@ -28,22 +28,14 @@ Holding a cell that is not a printed given (about 450 ms; a small finger wobble 
 
 Własna plansza is the editor. The player fills givens, then "Czy jest jedno rozwiązanie?" counts solutions (it stops at two). It says if there is one, none, or more than one, or if the check ran out of time. One solution can be played, saved on the device, and copied as a short code `S1.<size>.<L|M|T|E|W>.<grid>` (`.` is empty). On http(s) the box also contains a link `?p=`. Pasting a code or a link loads it. A link opened in the address bar starts the puzzle when it has one solution.
 
-There is no Node game server. Caddy serves the files. `mise run wdroz` stamps the version into a temporary copy, uploads that copy to `/srv/sudoku`, and appends this game's site block to the shared Caddyfile. It does not recreate the Caddy container, so other games keep running. The first time, that container still needs the volume and the published port (see How to run).
+There is no Node game server. Caddy serves the files. `mise run wdroz` calls `../wdrozenie/wdroz.sh sudoku`, which stamps the version into a temporary copy, uploads that copy to `/srv/sudoku` (with a timestamped backup), and rebuilds this game's block in the shared Caddyfile. Static files do not get their own container. Caddy is only recreated when its run config changed; otherwise it is reloaded. See the root `CLAUDE.md`.
 
 ## How to run
 
 - `mise run serwer` - live reload on port 8082 (Kraina Wiśni uses 8080, Statki 8081).
 - `mise run graj` - opens `index.html`. The generator works from a file too. The installable offline copy needs http or https, because a service worker does not run from `file://`.
 - `mise run test` - generator, unique-solution check, Sprawdź, the two-step hint, the code format, where the quick-entry popover sits, the offline update strip, the version stamp, and the puzzle clock.
-- `mise run wdroz` - copies the game to the home server. `SERWER`, `DOMENA` and `PORT_SUDOKU` live in `mise.local.toml` (not in git). The task stamps the version into a temporary copy (see Version on deploy), uploads that copy to `/srv/sudoku`, writes `/srv/caddy/sudoku.Caddyfile`, and splices that block into `/srv/caddy/Caddyfile` between `# BEGIN sudoku` and `# END sudoku`. It reloads Caddy when the container is already running and does not deploy by itself in the sense of recreating containers. The git checkout keeps `dev`.
-
-One-time change on the shared `caddy` container, when a quiet moment is fine (it briefly drops the other games):
-
-- mount `-v /srv/sudoku:/srv/sudoku:ro`
-- publish the port from `PORT_SUDOKU` (`-p` that port to itself)
-- pass `-e PORT_SUDOKU=...` (the site block is `{$DOMENA}:{$PORT_SUDOKU}`)
-
-`DOMENA` is already the environment variable Statki's Caddy uses. Do not put the real domain or the forwarded port in git.
+- `mise run wdroz` - calls `../wdrozenie/wdroz.sh sudoku`. `SERWER`, `DOMENA`, `LAN_IP`, `PORT_SUDOKU` and the other game ports live in `mise.local.toml` or `wdrozenie/serwer.local.env` (not in git). The script stamps the version into a temporary copy (see Version on deploy), uploads that copy to `/srv/sudoku` after saving `/srv/sudoku.bak-<czas>`, and puts this site's block into `/srv/caddy/Caddyfile` between `# BEGIN sudoku` and `# END sudoku`. The shared script also mounts `/srv/sudoku` into Caddy and publishes `PORT_SUDOKU` when it has to recreate that container. It reloads Caddy when only the file changed. The git checkout keeps `dev`. Do not put the real domain or the forwarded port in git.
 
 ## Version on deploy
 
@@ -51,7 +43,7 @@ The footer and the service-worker cache share one version string: the commit tim
 
 Git keeps the placeholder `WERSJA_GRY = "dev"` and `CACHE = "sudoku-dev"`, so `mise run serwer` needs nothing extra.
 
-`mise run wdroz` copies the files into a temporary folder, runs `node wstaw-wersje.js` on that copy, then uploads the copy. It leaves the checkout as `dev`.
+`mise run wdroz` (the shared `wdrozenie/wdroz.sh`) copies the files into a temporary folder, runs `node wstaw-wersje.js` on that copy, then uploads the copy. It leaves the checkout as `dev`.
 
 The same stamp is a separate step, so a deploy from another machine with GNU tar over ssh can do it before `tar` (no macOS tar flags):
 

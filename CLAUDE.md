@@ -42,6 +42,33 @@ When Jaś wants a new game ("zróbmy nową grę", "mam pomysł na grę", `/nowa-
 - The game runs at a fixed 60 steps per second regardless of frame rate: `petlaGry()` runs `krokGry()` as many times as the clock requires, then draws. Every per-step change (speeds, counters) goes inside `krokGry`.
 - Sounds are synthesized with Web Audio where possible. Image or sound files go in an `obrazki/` or `dzwieki/` folder.
 
+## Deploying to the home server
+
+One script deploys every game: `wdrozenie/wdroz.sh`. Each game's `mise run wdroz` only calls it (`statki`, `sudoku`, `start`). From the repo root you can also run `sh wdrozenie/wdroz.sh wszystko`, one name (`podglad-statki`, `caddy`, …), or `sh wdrozenie/wdroz.sh --suchy statki` to print the plan and change nothing. `sh wdrozenie/wdroz.sh --limity statki` prints that container's memory line.
+
+The first real run on the server should be one game, for example `sh wdrozenie/wdroz.sh start` (or `mise run wdroz` inside `start/`). Recreating Caddy stops the sites for a few seconds. `wszystko` is not one cut-over: each game is switched as the script reaches it. If a container fails to start, later games are left as they were. If the run gets to the checks and HTTP is not 200, or the memory limit does not match, the files and containers changed in that run are put back.
+
+Memory limits live only in `wdrozenie/limity.conf`. The second number is Docker's `--memory-swap` (RAM plus swap, not swap alone):
+
+- `statki` 96m / 192m
+- `caddy` 128m / 256m
+- `podglad-statki` 64m / 128m
+- `DOMYSLNY` 64m / 128m for a new game that has no own line
+
+Do not invent a different number for a container that already has a line. A new game needs a `case` in `wdroz.sh` (source folder, `/srv/<gra>`, and, if it has a process, image `node:22-alpine`). Static games are files behind Caddy and do not get their own container.
+
+The server name, domain, LAN address and public ports stay out of git (`mise.local.toml` and `wdrozenie/serwer.local.env` are untracked). The script reads `SERWER`, `DOMENA`, `LAN_IP`, `PORT_PUBLICZNY` (same number as `PORT_STATKI`), `PORT_SUDOKU`, `PORT_START` and `PORT_PODGLAD` from the environment, then from `serwer.local.env`, then from `mise.local.toml` at the repo root and in `statki/`, `sudoku/` and `start/`. It does not print those values while it runs. `wdrozenie/serwer.env.przyklad` shows only a documentation address (`192.0.2.10`) and leaves `PORT_PODGLAD` empty.
+
+What the script keeps the same: Docker network `gry`, `--restart unless-stopped`, `node:22-alpine` for a game process and `caddy:2-alpine` for Caddy, read-only `/srv/statki:/app:ro` for Statki and `/srv/podglad/statki:/app:ro` for the preview, Caddy's `Caddyfile` mount plus `caddy_data` and `caddy_config`, and static mounts `/srv/sudoku` and `/srv/start`. Caddy publishes port 80 and one port per site. Statki listens inside the network on 8081 and publishes nothing. `podglad-statki` is the preview container, internal port 8090, same read-only flags as Statki. Its files already live in `/srv/podglad/statki`. The script never writes that directory, not even for `wszystko` or `podglad-statki`; it only adjusts the container's run config and memory. The script does not upgrade Docker and does not touch other containers on the server.
+
+Files: a tar of the game folder without `.git`, `.DS_Store`, `.claude`, `wdrozenie`, `CLAUDE.local.md`, `mise.local.toml`, other `*.local.*`, keys, `.env`, `test.js` and `testy.js`. On the server, `tar -xzf --no-same-owner` unpacks them, `chmod -R u=rwX,go=rX` makes them readable, and `chown` keeps the owner the destination directory already has (`--reference`, or `stat -c %u:%g` when that flag is missing). A new directory is owned by the user who runs the script. Before that it copies the old tree to `/srv/<gra>.bak-wdroz-<czas>` (and `/srv/caddy.bak-wdroz-<czas>` for the Caddyfile). After a successful deploy it keeps the three newest of those names and deletes older ones; a backup whose name does not contain `.bak-wdroz-` is left alone. Sudoku still gets its version stamp from `node wstaw-wersje.js` in a temporary copy, so git stays on `dev`. The start page's `porty.js` is written from `PORT_STATKI` and `PORT_SUDOKU`. The Caddyfile is rebuilt from each game's `wdrozenie/Caddyfile` (and `statki/wdrozenie/Caddyfile.podglad`).
+
+Safe to run again: a container is recreated only when its image, run config (memory, ports, env, mounts, command) or, for a Node game, `serwer.js` / `zasady.js` changed. The config hash is the label `gry.uruchomienie`. Static files update in place and do not recreate a container. If only the Caddyfile changed, Caddy is reloaded; it is recreated only when its own run config changed.
+
+If a recreated container does not stay running, a site does not answer HTTP 200, or the memory limit in `docker inspect` does not match, the script deletes the new container, starts the previous one again, puts the files back from the `.bak-wdroz-<czas>` copy, and exits with an error. A failed Caddy reload restores the previous Caddyfile and reloads that.
+
+After a real deploy the script asks each chosen site for HTTP 200. The request goes to `LAN_IP` with the domain as the Host header and as TLS SNI, because public DNS may not resolve from the machine you deploy from. It also checks `docker inspect` `HostConfig.Memory` and `MemorySwap` for every container this run manages. `sh wdrozenie/test-suchy.sh` checks the plan, a fake deploy and a rollback without the server.
+
 ## Code conventions
 
 - Names of variables and functions in Polish without diacritics (`bohater`, `szybkosc`, `nowyWrog`), so Jaś can read them.
