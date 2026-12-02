@@ -1,5 +1,6 @@
 #!/bin/sh
 # Sprawdza wdrożenie bez domowego serwera: suchy przebieg, udawany docker i cofanie.
+# Nie czyta serwer.local.env ani mise.local.toml dewelopera (tylko WDROZ_KONFIG).
 set -eu
 
 KATALOG=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -26,10 +27,43 @@ nie_zawiera() {
 }
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+LICZBA_KOPII=0
+
+przywroc_pliki_konfig() {
+  i=1
+  while [ "$i" -le "${LICZBA_KOPII:-0}" ]; do
+    cel=$(cat "$TMP/kopia-$i.sciezka")
+    if [ -f "$TMP/kopia-$i.brak" ]; then
+      rm -f "$cel"
+    else
+      cp "$TMP/kopia-$i" "$cel"
+    fi
+    i=$((i + 1))
+  done
+  LICZBA_KOPII=0
+}
+
+posprzataj() {
+  przywroc_pliki_konfig
+  rm -rf "$TMP"
+}
+trap posprzataj EXIT
+
+zachowaj_plik() {
+  cel=$1
+  LICZBA_KOPII=$((LICZBA_KOPII + 1))
+  nr=$LICZBA_KOPII
+  printf '%s\n' "$cel" > "$TMP/kopia-$nr.sciezka"
+  if [ -f "$cel" ]; then
+    cp "$cel" "$TMP/kopia-$nr"
+  else
+    : > "$TMP/kopia-$nr.brak"
+  fi
+}
 BIN=$TMP/bin
 mkdir -p "$BIN"
 
+# Jak OpenSSH: wszystko po nazwie hosta skleja się spacją i oddaje powłoce.
 cat > "$BIN/ssh" <<'EOF'
 #!/bin/sh
 set -eu
@@ -42,26 +76,23 @@ while [ $# -gt 0 ]; do
 done
 host=$1
 shift
+stary_ifs=$IFS
+IFS=' '
+zlaczone="$*"
+IFS=$stary_ifs
 printf '%s\n' "HOST $host" >> "$WDROZ_LOG/ssh"
-printf '%s\n' "ARGV $*" >> "$WDROZ_LOG/ssh"
-if [ "$1" = sh ] && [ "$2" = -s ]; then
-  shift 2
-  if [ "${1-}" = -- ]; then
-    shift
-  fi
-  cat > "$WDROZ_LOG/ostatni-skrypt"
-  cat "$WDROZ_LOG/ostatni-skrypt" >> "$WDROZ_LOG/skrypty"
-  PATH="$WDROZ_BIN:$PATH" /bin/sh -s -- "$@" < "$WDROZ_LOG/ostatni-skrypt"
-  exit $?
-fi
-if [ "$1" = sh ] && [ "$2" = -c ]; then
-  kod=$3
-  shift 3
-  PATH="$WDROZ_BIN:$PATH" /bin/sh -c "$kod" "$@"
-  exit $?
-fi
-printf '%s\n' "zle ssh" >> "$WDROZ_LOG/ssh"
-exit 1
+printf '%s\n' "ARGV $zlaczone" >> "$WDROZ_LOG/ssh"
+case $zlaczone in
+  'sh -s '*|"'sh' '-s' "*)
+    cat > "$WDROZ_LOG/ostatni-skrypt"
+    cat "$WDROZ_LOG/ostatni-skrypt" >> "$WDROZ_LOG/skrypty"
+    PATH="$WDROZ_BIN:$PATH" /bin/sh -c "$zlaczone" < "$WDROZ_LOG/ostatni-skrypt"
+    ;;
+  *)
+    PATH="$WDROZ_BIN:$PATH" /bin/sh -c "$zlaczone"
+    ;;
+esac
+exit $?
 EOF
 
 cat > "$BIN/docker" <<'EOF'
@@ -228,7 +259,8 @@ DOMENA = "z-pliku.example"
 SERWER = "nie-nadpisuj"
 HASLO = "tajne-haslo"
 EOF
-  export WDROZ_DODATKOWY_KONFIG="$KONFIG"
+  export WDROZ_KONFIG="$KONFIG"
+  unset WDROZ_DODATKOWY_KONFIG || true
 }
 
 cicho() {
@@ -316,18 +348,19 @@ zawiera "$WDROZ_SRV/caddy/Caddyfile" "auto_https disable_redirects"
 zawiera "$WDROZ_STAN/statki" "true|false|running|100663296|201326592|"
 zawiera "$WDROZ_STAN/caddy" "true|false|running|134217728|268435456|"
 zawiera "$WDROZ_STAN/podglad-statki" "true|false|running|67108864|134217728|"
-zawiera "$WDROZ_LOG/ssh" "--memory 96m"
-zawiera "$WDROZ_LOG/ssh" "--memory-swap 192m"
-zawiera "$WDROZ_LOG/ssh" "--memory 128m"
-zawiera "$WDROZ_LOG/ssh" "--memory-swap 256m"
-zawiera "$WDROZ_LOG/ssh" "--memory 64m"
-zawiera "$WDROZ_LOG/ssh" "--memory-swap 128m"
-zawiera "$WDROZ_LOG/ssh" "-p 80:80"
+zawiera "$WDROZ_LOG/ssh" "'--memory' '96m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory-swap' '192m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory' '128m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory-swap' '256m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory' '64m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory-swap' '128m'"
+zawiera "$WDROZ_LOG/ssh" "'-p' '80:80'"
+nie_zawiera "$WDROZ_LOG/ssh" "sh -c mkdir"
 zawiera "$WDROZ_LOG/ssh" "node:22-alpine"
 zawiera "$WDROZ_LOG/ssh" "caddy:2-alpine"
 zawiera "$WDROZ_LOG/ssh" "PUBLICZNY_ADRES=https://z-pliku.example:18081"
 zawiera "$WDROZ_LOG/ssh" "--read-only"
-zawiera "$WDROZ_LOG/ssh" "--network gry"
+zawiera "$WDROZ_LOG/ssh" "'--network' 'gry'"
 zawiera "$WDROZ_LOG/ssh" "podglad/statki:/app:ro"
 nie_zawiera "$WDROZ_LOG/ssh" "podglad-statki:/app"
 zawiera "$WDROZ_LOG/skrypty" "--no-same-owner"
@@ -452,5 +485,83 @@ sh "$SKRYPT" statki >"$TMP/statref.out" 2>"$TMP/statref.err"
 [ "$(stat -c '%u:%g' "$WDROZ_SRV/statki/serwer.js")" = "$wlasciciel" ] || nie "stat nie zachował właściciela"
 zawiera "$WDROZ_LOG/skrypty" "stat -c '%u:%g'"
 unset FAKE_BEZ_REFERENCE || true
+
+printf '%s\n' "11. ścieżka ze spacją i apostrofem"
+nowy_log cyt
+wspolne
+export WDROZ_SRV="$SWIAT/a b'c/wdroz-test/srv"
+mkdir -p "$WDROZ_SRV"
+sh "$SKRYPT" start >"$TMP/cyt.out" 2>"$TMP/cyt.err"
+cicho "$TMP/cyt.out"
+zawiera "$TMP/cyt.out" "Gotowe."
+zawiera "$TMP/cyt.out" "start: HTTP 200"
+[ -d "$WDROZ_SRV/.wdroz-praca" ] || nie "mkdir nie utworzył katalogu ze spacją i apostrofem"
+[ -f "$WDROZ_SRV/start/index.html" ] || nie "pliki startu nie doszły na ścieżkę ze spacją"
+[ -f "$WDROZ_SRV/caddy/Caddyfile" ] || nie "Caddyfile nie doszedł na ścieżkę z apostrofem"
+# W logu ssh apostrof jest zapisany tak, żeby zdalna powłoka go nie połknęła.
+fragment="a b'\\''c"
+zawiera "$WDROZ_LOG/ssh" "$fragment/wdroz-test/srv/.wdroz-praca"
+zawiera "$WDROZ_LOG/ssh" "$fragment/wdroz-test/srv/start:/srv/start:ro"
+nie_zawiera "$WDROZ_LOG/ssh" "sh -c mkdir"
+[ ! -d "$SWIAT/a" ] || nie "ścieżka rozcięła się na spacji"
+
+printf '%s\n' "12. lokalny plik nie zmienia adresu"
+nowy_log izolacja-bez
+wspolne
+sh "$SKRYPT" statki >"$TMP/bez-local.out" 2>"$TMP/bez-local.err"
+zawiera "$TMP/bez-local.out" "Gotowe."
+zawiera "$WDROZ_LOG/ssh" "PUBLICZNY_ADRES=https://z-pliku.example:18081"
+cp "$WDROZ_LOG/ssh" "$TMP/ssh-bez"
+
+zachowaj_plik "$KATALOG/serwer.local.env"
+zachowaj_plik "$KORZEN/mise.local.toml"
+zachowaj_plik "$KORZEN/statki/mise.local.toml"
+zachowaj_plik "$KORZEN/sudoku/mise.local.toml"
+zachowaj_plik "$KORZEN/start/mise.local.toml"
+cat > "$KATALOG/serwer.local.env" <<'EOF'
+SERWER=z-env-host
+DOMENA=z-env.example
+LAN_IP=192.0.2.55
+PORT_PUBLICZNY=19081
+PORT_STATKI=19081
+PORT_SUDOKU=19082
+PORT_START=19080
+PORT_PODGLAD=19090
+EOF
+cat > "$KORZEN/mise.local.toml" <<'EOF'
+DOMENA = "z-mise.example"
+SERWER = "z-mise-host"
+LAN_IP = "192.0.2.66"
+PORT_PUBLICZNY = "17081"
+PORT_STATKI = "17081"
+PORT_SUDOKU = "17082"
+PORT_START = "17080"
+PORT_PODGLAD = "17090"
+EOF
+printf '%s\n' 'DOMENA = "z-statki.example"' > "$KORZEN/statki/mise.local.toml"
+printf '%s\n' 'DOMENA = "z-sudoku.example"' > "$KORZEN/sudoku/mise.local.toml"
+printf '%s\n' 'DOMENA = "z-start.example"' > "$KORZEN/start/mise.local.toml"
+
+nowy_log izolacja-z
+wspolne
+sh "$SKRYPT" statki >"$TMP/z-local.out" 2>"$TMP/z-local.err"
+cicho "$TMP/z-local.out"
+zawiera "$TMP/z-local.out" "Gotowe."
+zawiera "$WDROZ_LOG/ssh" "PUBLICZNY_ADRES=https://z-pliku.example:18081"
+for zly in z-env.example z-mise.example z-statki.example z-sudoku.example z-start.example z-env-host z-mise-host 192.0.2.55 192.0.2.66 19081 17081; do
+  nie_zawiera "$WDROZ_LOG/ssh" "$zly"
+  nie_zawiera "$TMP/z-local.out" "$zly"
+  nie_zawiera "$TMP/z-local.err" "$zly"
+done
+tr ' ' '\n' < "$TMP/ssh-bez" | grep -F 'PUBLICZNY_ADRES=' > "$TMP/adres-bez"
+tr ' ' '\n' < "$WDROZ_LOG/ssh" | grep -F 'PUBLICZNY_ADRES=' > "$TMP/adres-z"
+cmp -s "$TMP/adres-bez" "$TMP/adres-z" || nie "adres zmienił się przez lokalny plik"
+przywroc_pliki_konfig
+if [ -f "$KATALOG/serwer.local.env" ]; then
+  nie_zawiera "$KATALOG/serwer.local.env" "z-env.example"
+fi
+if [ -f "$KORZEN/mise.local.toml" ]; then
+  nie_zawiera "$KORZEN/mise.local.toml" "z-mise.example"
+fi
 
 printf '%s\n' "OK"

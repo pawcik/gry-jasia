@@ -65,8 +65,21 @@ Odtworzenie Caddy na chwilę przerywa strony.
 EOF
 }
 
-cytuj() {
+# Jedno słowo w apostrofach. Apostrof w środku staje się '\'' ,
+# żeby spacja i apostrof w ścieżce doszły na serwer w całości.
+zacytuj() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# Skleja kawałki w jedno polecenie. ssh dostaje tylko ten jeden tekst.
+zloz_polecenie() {
+  polecenie=
+  sep=
+  for arg in "$@"; do
+    polecenie=$polecenie$sep$(zacytuj "$arg")
+    sep=' '
+  done
+  printf '%s\n' "$polecenie"
 }
 
 na_bajty() {
@@ -192,13 +205,18 @@ uzupelnij_z_pliku() {
 }
 
 wczytaj_konfiguracje() {
-  uzupelnij_z_pliku "$KATALOG_SKRYPTU/serwer.local.env"
-  uzupelnij_z_pliku "$KORZEN/mise.local.toml"
-  uzupelnij_z_pliku "$KORZEN/statki/mise.local.toml"
-  uzupelnij_z_pliku "$KORZEN/sudoku/mise.local.toml"
-  uzupelnij_z_pliku "$KORZEN/start/mise.local.toml"
-  if [ -n "${WDROZ_DODATKOWY_KONFIG:-}" ]; then
-    uzupelnij_z_pliku "$WDROZ_DODATKOWY_KONFIG"
+  if [ -n "${WDROZ_KONFIG:-}" ]; then
+    # Test podaje jeden plik. serwer.local.env i mise.local.toml zostają na dysku.
+    uzupelnij_z_pliku "$WDROZ_KONFIG"
+  else
+    uzupelnij_z_pliku "$KATALOG_SKRYPTU/serwer.local.env"
+    uzupelnij_z_pliku "$KORZEN/mise.local.toml"
+    uzupelnij_z_pliku "$KORZEN/statki/mise.local.toml"
+    uzupelnij_z_pliku "$KORZEN/sudoku/mise.local.toml"
+    uzupelnij_z_pliku "$KORZEN/start/mise.local.toml"
+    if [ -n "${WDROZ_DODATKOWY_KONFIG:-}" ]; then
+      uzupelnij_z_pliku "$WDROZ_DODATKOWY_KONFIG"
+    fi
   fi
   if [ -z "$PORT_PUBLICZNY" ] && [ -n "$PORT_STATKI" ]; then
     PORT_PUBLICZNY=$PORT_STATKI
@@ -272,8 +290,11 @@ sprawdz_konfiguracje() {
 
 sprawdz_sciezke() {
   sciezka=$1
+  # Zwykła spacja jest dozwolona: polecenie ssh jest jednym tekstem.
+  # Nowa linia rozcięłaby listę argumentów, dwie kropki wychodzą z katalogu.
   case $sciezka in
-    *..*|*[[:space:]]*) return 1 ;;
+    *..*|*'
+'*) return 1 ;;
   esac
   case $sciezka in
     /srv|/srv/*|*wdroz-test/srv|*wdroz-test/srv/*) return 0 ;;
@@ -282,6 +303,8 @@ sprawdz_sciezke() {
 }
 
 # $1 odczyt|zmiana  $2 opis  dalej argumenty zdalne. Skrypt przychodzi na stdin.
+# OpenSSH skleja argumenty spacją, a powłoka na serwerze czyta je od nowa.
+# Dlatego ssh dostaje dokładnie jedno polecenie, każdy kawałek w apostrofach.
 na_serwerze() {
   rodzaj=$1
   opis=$2
@@ -291,7 +314,7 @@ na_serwerze() {
     cat >/dev/null
     return 0
   fi
-  ssh -T "$SERWER" sh -s -- "$@"
+  ssh -T "$SERWER" "$(zloz_polecenie sh -s -- "$@")"
 }
 
 na_serwerze_c() {
@@ -304,7 +327,7 @@ na_serwerze_c() {
     cat >/dev/null
     return 0
   fi
-  ssh -T "$SERWER" sh -c "$skrypt" "$@"
+  ssh -T "$SERWER" "$(zloz_polecenie sh -c "$skrypt" "$@")"
 }
 
 skrot_katalogu() {
@@ -492,7 +515,7 @@ wyslij_pliki() {
     return 0
   fi
   tar_wykonaj -czf "$arch" -C "$ladunek" .
-  # Polecenia idą na serwer jako tekst. Cudzysłów jest celowy.
+  # Ścieżka idzie jako $1 w jednym poleceniu ssh. Cudzysłów w skrypcie jest celowy.
   # shellcheck disable=SC2016
   na_serwerze_c zmiana "katalog roboczy" \
     'mkdir -p -- "$1"' \
@@ -1035,8 +1058,8 @@ zapisz_caddyfile() {
   {
     cat <<EOF
 set -eu
-cel=$(cytuj "$cel")
-bak=$(cytuj "$bak")
+cel=$(zacytuj "$cel")
+bak=$(zacytuj "$bak")
 mkdir -p "\$(dirname "\$cel")" "\$bak"
 if [ -f "\$cel" ]; then
   cp -a "\$cel" "\$bak/Caddyfile"
