@@ -69,6 +69,8 @@ If a recreated container does not stay running, a site does not answer HTTP 200,
 
 After a real deploy the script asks each chosen site for HTTP 200. The request goes to `LAN_IP` with the domain as the Host header and as TLS SNI, because public DNS may not resolve from the machine you deploy from. It also checks `docker inspect` `HostConfig.Memory` and `MemorySwap` for every container this run manages. `sh wdrozenie/test-suchy.sh` checks the plan, a fake deploy and a rollback without the server.
 
+`ssh` gets exactly one remote command. OpenSSH joins every argument after the host with a space and the login shell on the server parses that string again, so separate arguments lose their quotes (`sh -c mkdir` then has no operand). `zacytuj` wraps each piece in single quotes and turns a `'` inside a piece into `'\''`. Paths may contain spaces. There is no `scp`. A tar archive rides on that same ssh stdin (`cat > plik`), and `docker run` receives its arguments one by one through the same quoted command. The fake `ssh` in the dry test joins arguments the same way.
+
 ## Code conventions
 
 - Names of variables and functions in Polish without diacritics (`bohater`, `szybkosc`, `nowyWrog`), so Jaś can read them.

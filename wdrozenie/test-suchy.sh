@@ -30,6 +30,7 @@ trap 'rm -rf "$TMP"' EXIT
 BIN=$TMP/bin
 mkdir -p "$BIN"
 
+# Jak OpenSSH: wszystko po nazwie hosta skleja się spacją i oddaje powłoce.
 cat > "$BIN/ssh" <<'EOF'
 #!/bin/sh
 set -eu
@@ -42,26 +43,23 @@ while [ $# -gt 0 ]; do
 done
 host=$1
 shift
+stary_ifs=$IFS
+IFS=' '
+zlaczone="$*"
+IFS=$stary_ifs
 printf '%s\n' "HOST $host" >> "$WDROZ_LOG/ssh"
-printf '%s\n' "ARGV $*" >> "$WDROZ_LOG/ssh"
-if [ "$1" = sh ] && [ "$2" = -s ]; then
-  shift 2
-  if [ "${1-}" = -- ]; then
-    shift
-  fi
-  cat > "$WDROZ_LOG/ostatni-skrypt"
-  cat "$WDROZ_LOG/ostatni-skrypt" >> "$WDROZ_LOG/skrypty"
-  PATH="$WDROZ_BIN:$PATH" /bin/sh -s -- "$@" < "$WDROZ_LOG/ostatni-skrypt"
-  exit $?
-fi
-if [ "$1" = sh ] && [ "$2" = -c ]; then
-  kod=$3
-  shift 3
-  PATH="$WDROZ_BIN:$PATH" /bin/sh -c "$kod" "$@"
-  exit $?
-fi
-printf '%s\n' "zle ssh" >> "$WDROZ_LOG/ssh"
-exit 1
+printf '%s\n' "ARGV $zlaczone" >> "$WDROZ_LOG/ssh"
+case $zlaczone in
+  'sh -s '*|"'sh' '-s' "*)
+    cat > "$WDROZ_LOG/ostatni-skrypt"
+    cat "$WDROZ_LOG/ostatni-skrypt" >> "$WDROZ_LOG/skrypty"
+    PATH="$WDROZ_BIN:$PATH" /bin/sh -c "$zlaczone" < "$WDROZ_LOG/ostatni-skrypt"
+    ;;
+  *)
+    PATH="$WDROZ_BIN:$PATH" /bin/sh -c "$zlaczone"
+    ;;
+esac
+exit $?
 EOF
 
 cat > "$BIN/docker" <<'EOF'
@@ -316,18 +314,19 @@ zawiera "$WDROZ_SRV/caddy/Caddyfile" "auto_https disable_redirects"
 zawiera "$WDROZ_STAN/statki" "true|false|running|100663296|201326592|"
 zawiera "$WDROZ_STAN/caddy" "true|false|running|134217728|268435456|"
 zawiera "$WDROZ_STAN/podglad-statki" "true|false|running|67108864|134217728|"
-zawiera "$WDROZ_LOG/ssh" "--memory 96m"
-zawiera "$WDROZ_LOG/ssh" "--memory-swap 192m"
-zawiera "$WDROZ_LOG/ssh" "--memory 128m"
-zawiera "$WDROZ_LOG/ssh" "--memory-swap 256m"
-zawiera "$WDROZ_LOG/ssh" "--memory 64m"
-zawiera "$WDROZ_LOG/ssh" "--memory-swap 128m"
-zawiera "$WDROZ_LOG/ssh" "-p 80:80"
+zawiera "$WDROZ_LOG/ssh" "'--memory' '96m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory-swap' '192m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory' '128m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory-swap' '256m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory' '64m'"
+zawiera "$WDROZ_LOG/ssh" "'--memory-swap' '128m'"
+zawiera "$WDROZ_LOG/ssh" "'-p' '80:80'"
+nie_zawiera "$WDROZ_LOG/ssh" "sh -c mkdir"
 zawiera "$WDROZ_LOG/ssh" "node:22-alpine"
 zawiera "$WDROZ_LOG/ssh" "caddy:2-alpine"
 zawiera "$WDROZ_LOG/ssh" "PUBLICZNY_ADRES=https://z-pliku.example:18081"
 zawiera "$WDROZ_LOG/ssh" "--read-only"
-zawiera "$WDROZ_LOG/ssh" "--network gry"
+zawiera "$WDROZ_LOG/ssh" "'--network' 'gry'"
 zawiera "$WDROZ_LOG/ssh" "podglad/statki:/app:ro"
 nie_zawiera "$WDROZ_LOG/ssh" "podglad-statki:/app"
 zawiera "$WDROZ_LOG/skrypty" "--no-same-owner"
@@ -452,5 +451,24 @@ sh "$SKRYPT" statki >"$TMP/statref.out" 2>"$TMP/statref.err"
 [ "$(stat -c '%u:%g' "$WDROZ_SRV/statki/serwer.js")" = "$wlasciciel" ] || nie "stat nie zachował właściciela"
 zawiera "$WDROZ_LOG/skrypty" "stat -c '%u:%g'"
 unset FAKE_BEZ_REFERENCE || true
+
+printf '%s\n' "11. ścieżka ze spacją i apostrofem"
+nowy_log cyt
+wspolne
+export WDROZ_SRV="$SWIAT/a b'c/wdroz-test/srv"
+mkdir -p "$WDROZ_SRV"
+sh "$SKRYPT" start >"$TMP/cyt.out" 2>"$TMP/cyt.err"
+cicho "$TMP/cyt.out"
+zawiera "$TMP/cyt.out" "Gotowe."
+zawiera "$TMP/cyt.out" "start: HTTP 200"
+[ -d "$WDROZ_SRV/.wdroz-praca" ] || nie "mkdir nie utworzył katalogu ze spacją i apostrofem"
+[ -f "$WDROZ_SRV/start/index.html" ] || nie "pliki startu nie doszły na ścieżkę ze spacją"
+[ -f "$WDROZ_SRV/caddy/Caddyfile" ] || nie "Caddyfile nie doszedł na ścieżkę z apostrofem"
+# W logu ssh apostrof jest zapisany tak, żeby zdalna powłoka go nie połknęła.
+fragment="a b'\\''c"
+zawiera "$WDROZ_LOG/ssh" "$fragment/wdroz-test/srv/.wdroz-praca"
+zawiera "$WDROZ_LOG/ssh" "$fragment/wdroz-test/srv/start:/srv/start:ro"
+nie_zawiera "$WDROZ_LOG/ssh" "sh -c mkdir"
+[ ! -d "$SWIAT/a" ] || nie "ścieżka rozcięła się na spacji"
 
 printf '%s\n' "OK"
