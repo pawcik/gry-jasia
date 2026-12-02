@@ -205,13 +205,18 @@ uzupelnij_z_pliku() {
 }
 
 wczytaj_konfiguracje() {
-  uzupelnij_z_pliku "$KATALOG_SKRYPTU/serwer.local.env"
-  uzupelnij_z_pliku "$KORZEN/mise.local.toml"
-  uzupelnij_z_pliku "$KORZEN/statki/mise.local.toml"
-  uzupelnij_z_pliku "$KORZEN/sudoku/mise.local.toml"
-  uzupelnij_z_pliku "$KORZEN/start/mise.local.toml"
-  if [ -n "${WDROZ_DODATKOWY_KONFIG:-}" ]; then
-    uzupelnij_z_pliku "$WDROZ_DODATKOWY_KONFIG"
+  if [ -n "${WDROZ_KONFIG:-}" ]; then
+    # Test podaje jeden plik. serwer.local.env i mise.local.toml zostają na dysku.
+    uzupelnij_z_pliku "$WDROZ_KONFIG"
+  else
+    uzupelnij_z_pliku "$KATALOG_SKRYPTU/serwer.local.env"
+    uzupelnij_z_pliku "$KORZEN/mise.local.toml"
+    uzupelnij_z_pliku "$KORZEN/statki/mise.local.toml"
+    uzupelnij_z_pliku "$KORZEN/sudoku/mise.local.toml"
+    uzupelnij_z_pliku "$KORZEN/start/mise.local.toml"
+    if [ -n "${WDROZ_DODATKOWY_KONFIG:-}" ]; then
+      uzupelnij_z_pliku "$WDROZ_DODATKOWY_KONFIG"
+    fi
   fi
   if [ -z "$PORT_PUBLICZNY" ] && [ -n "$PORT_STATKI" ]; then
     PORT_PUBLICZNY=$PORT_STATKI

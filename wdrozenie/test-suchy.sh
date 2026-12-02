@@ -1,5 +1,6 @@
 #!/bin/sh
 # Sprawdza wdrożenie bez domowego serwera: suchy przebieg, udawany docker i cofanie.
+# Nie czyta serwer.local.env ani mise.local.toml dewelopera (tylko WDROZ_KONFIG).
 set -eu
 
 KATALOG=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -26,7 +27,39 @@ nie_zawiera() {
 }
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+LICZBA_KOPII=0
+
+przywroc_pliki_konfig() {
+  i=1
+  while [ "$i" -le "${LICZBA_KOPII:-0}" ]; do
+    cel=$(cat "$TMP/kopia-$i.sciezka")
+    if [ -f "$TMP/kopia-$i.brak" ]; then
+      rm -f "$cel"
+    else
+      cp "$TMP/kopia-$i" "$cel"
+    fi
+    i=$((i + 1))
+  done
+  LICZBA_KOPII=0
+}
+
+posprzataj() {
+  przywroc_pliki_konfig
+  rm -rf "$TMP"
+}
+trap posprzataj EXIT
+
+zachowaj_plik() {
+  cel=$1
+  LICZBA_KOPII=$((LICZBA_KOPII + 1))
+  nr=$LICZBA_KOPII
+  printf '%s\n' "$cel" > "$TMP/kopia-$nr.sciezka"
+  if [ -f "$cel" ]; then
+    cp "$cel" "$TMP/kopia-$nr"
+  else
+    : > "$TMP/kopia-$nr.brak"
+  fi
+}
 BIN=$TMP/bin
 mkdir -p "$BIN"
 
@@ -226,7 +259,8 @@ DOMENA = "z-pliku.example"
 SERWER = "nie-nadpisuj"
 HASLO = "tajne-haslo"
 EOF
-  export WDROZ_DODATKOWY_KONFIG="$KONFIG"
+  export WDROZ_KONFIG="$KONFIG"
+  unset WDROZ_DODATKOWY_KONFIG || true
 }
 
 cicho() {
@@ -470,5 +504,64 @@ zawiera "$WDROZ_LOG/ssh" "$fragment/wdroz-test/srv/.wdroz-praca"
 zawiera "$WDROZ_LOG/ssh" "$fragment/wdroz-test/srv/start:/srv/start:ro"
 nie_zawiera "$WDROZ_LOG/ssh" "sh -c mkdir"
 [ ! -d "$SWIAT/a" ] || nie "ścieżka rozcięła się na spacji"
+
+printf '%s\n' "12. lokalny plik nie zmienia adresu"
+nowy_log izolacja-bez
+wspolne
+sh "$SKRYPT" statki >"$TMP/bez-local.out" 2>"$TMP/bez-local.err"
+zawiera "$TMP/bez-local.out" "Gotowe."
+zawiera "$WDROZ_LOG/ssh" "PUBLICZNY_ADRES=https://z-pliku.example:18081"
+cp "$WDROZ_LOG/ssh" "$TMP/ssh-bez"
+
+zachowaj_plik "$KATALOG/serwer.local.env"
+zachowaj_plik "$KORZEN/mise.local.toml"
+zachowaj_plik "$KORZEN/statki/mise.local.toml"
+zachowaj_plik "$KORZEN/sudoku/mise.local.toml"
+zachowaj_plik "$KORZEN/start/mise.local.toml"
+cat > "$KATALOG/serwer.local.env" <<'EOF'
+SERWER=z-env-host
+DOMENA=z-env.example
+LAN_IP=192.0.2.55
+PORT_PUBLICZNY=19081
+PORT_STATKI=19081
+PORT_SUDOKU=19082
+PORT_START=19080
+PORT_PODGLAD=19090
+EOF
+cat > "$KORZEN/mise.local.toml" <<'EOF'
+DOMENA = "z-mise.example"
+SERWER = "z-mise-host"
+LAN_IP = "192.0.2.66"
+PORT_PUBLICZNY = "17081"
+PORT_STATKI = "17081"
+PORT_SUDOKU = "17082"
+PORT_START = "17080"
+PORT_PODGLAD = "17090"
+EOF
+printf '%s\n' 'DOMENA = "z-statki.example"' > "$KORZEN/statki/mise.local.toml"
+printf '%s\n' 'DOMENA = "z-sudoku.example"' > "$KORZEN/sudoku/mise.local.toml"
+printf '%s\n' 'DOMENA = "z-start.example"' > "$KORZEN/start/mise.local.toml"
+
+nowy_log izolacja-z
+wspolne
+sh "$SKRYPT" statki >"$TMP/z-local.out" 2>"$TMP/z-local.err"
+cicho "$TMP/z-local.out"
+zawiera "$TMP/z-local.out" "Gotowe."
+zawiera "$WDROZ_LOG/ssh" "PUBLICZNY_ADRES=https://z-pliku.example:18081"
+for zly in z-env.example z-mise.example z-statki.example z-sudoku.example z-start.example z-env-host z-mise-host 192.0.2.55 192.0.2.66 19081 17081; do
+  nie_zawiera "$WDROZ_LOG/ssh" "$zly"
+  nie_zawiera "$TMP/z-local.out" "$zly"
+  nie_zawiera "$TMP/z-local.err" "$zly"
+done
+tr ' ' '\n' < "$TMP/ssh-bez" | grep -F 'PUBLICZNY_ADRES=' > "$TMP/adres-bez"
+tr ' ' '\n' < "$WDROZ_LOG/ssh" | grep -F 'PUBLICZNY_ADRES=' > "$TMP/adres-z"
+cmp -s "$TMP/adres-bez" "$TMP/adres-z" || nie "adres zmienił się przez lokalny plik"
+przywroc_pliki_konfig
+if [ -f "$KATALOG/serwer.local.env" ]; then
+  nie_zawiera "$KATALOG/serwer.local.env" "z-env.example"
+fi
+if [ -f "$KORZEN/mise.local.toml" ]; then
+  nie_zawiera "$KORZEN/mise.local.toml" "z-mise.example"
+fi
 
 printf '%s\n' "OK"
