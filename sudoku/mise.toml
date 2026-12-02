@@ -14,71 +14,8 @@ run = "live-server --port=8082 --open=index.html"
 description = "Sprawdź generator, solver, planszę, pasek nowej wersji i numer wersji"
 run = "node --check silnik.js && node --check game.js && node --check sw.js && node --check wersja.js && node --check wstaw-wersje.js && node --test test.js"
 
-# Wdrożenie na domowy serwer. SERWER (nazwa w ~/.ssh/config) i DOMENA
-# są w mise.local.toml, który nie trafia do gita.
-# PORT_SUDOKU też jest w mise.local.toml. Nie wpisuj tu liczby.
+# Wdrożenie na domowy serwer. SERWER, DOMENA, LAN_IP i porty
+# są w mise.local.toml (albo w ../wdrozenie/serwer.local.env). Nie wpisuj ich tutaj.
 [tasks.wdroz]
 description = "Wyślij sudoku na domowy serwer (https, pliki statyczne)"
-run = """
-set -e
-if [ -z "$SERWER" ] || [ -z "$DOMENA" ] || [ -z "$PORT_SUDOKU" ]; then
-  echo "❌ Brak SERWER, DOMENA albo PORT_SUDOKU w mise.local.toml"
-  exit 1
-fi
-case "$PORT_SUDOKU" in *[!0-9]*) echo "❌ PORT_SUDOKU ma być liczbą"; exit 1;; esac
-
-# 1. Kopia plików i numer wersji. W gicie zostaje „dev” (mise run serwer).
-#    Data commita jest w strefie Asia/Bangkok, plus krótki sha.
-#    Ten sam krok ręcznie, przed tar, opisuje CLAUDE.md (GNU tar).
-WERSJA=$(node wstaw-wersje.js --wypisz)
-STAGE=$(mktemp -d)
-trap 'rm -rf "$STAGE"' EXIT
-mkdir -p "$STAGE/pliki"
-COPYFILE_DISABLE=1 tar --no-mac-metadata --exclude=.git --exclude=.DS_Store --exclude=.claude --exclude=wdrozenie --exclude=CLAUDE.local.md --exclude=mise.local.toml -cf "$STAGE/zrodlo.tar" .
-tar -xf "$STAGE/zrodlo.tar" -C "$STAGE/pliki"
-node wstaw-wersje.js "$STAGE/pliki" "$WERSJA"
-echo "Wersja: $WERSJA"
-COPYFILE_DISABLE=1 tar --no-mac-metadata -C "$STAGE/pliki" -czf "$STAGE/wysylka.tar.gz" .
-ssh "$SERWER" 'mkdir -p /srv/sudoku && tar -xzf - -C /srv/sudoku' < "$STAGE/wysylka.tar.gz"
-
-# 2. Blok strony. Dopisujemy go do wspólnego Caddyfile, nie kasujemy innych gier.
-ssh "$SERWER" "mkdir -p /srv/caddy && cat > /srv/caddy/sudoku.Caddyfile" < wdrozenie/Caddyfile
-ssh "$SERWER" 'sh -s' << 'EOF'
-set -e
-main=/srv/caddy/Caddyfile
-touch "$main"
-awk '
-  BEGIN { skip = 0 }
-  $0 == "# BEGIN sudoku" { skip = 1; next }
-  $0 == "# END sudoku" { skip = 0; next }
-  skip == 0 { print }
-' "$main" > "$main.tmp"
-{
-  cat "$main.tmp"
-  echo ""
-  echo "# BEGIN sudoku"
-  cat /srv/caddy/sudoku.Caddyfile
-  echo "# END sudoku"
-} > "$main"
-rm -f "$main.tmp"
-EOF
-
-# 3. Przeładuj Caddy, jeśli już działa. Nie twórz kontenera od nowa.
-if ssh "$SERWER" 'docker ps -q -f name=^caddy$ -f status=running | grep -q .'; then
-  if ssh "$SERWER" 'docker exec caddy caddy reload --config /etc/caddy/Caddyfile'; then
-    echo "✨ Caddy wczytał ustawienia sudoku"
-  else
-    echo "⚠️  Caddy nie przeładował ustawień. Stara konfiguracja została."
-    echo "    Najpewniej w kontenerze nie ma katalogu /srv/sudoku albo portu."
-  fi
-else
-  echo "⚠️  Kontener caddy nie działa. Pliki są na serwerze, strona jeszcze nie."
-fi
-
-echo "Sudoku: pliki w /srv/sudoku, blok na porcie ${PORT_SUDOKU}."
-echo "Jednorazowo kontener caddy potrzebuje:"
-echo "  -v /srv/sudoku:/srv/sudoku:ro"
-echo "  -p ${PORT_SUDOKU}:${PORT_SUDOKU}"
-echo "oraz -e PORT_SUDOKU=${PORT_SUDOKU}."
-echo "Nie uruchamiam kontenera od nowa, żeby nie przerywać innych gier."
-"""
+run = "sh ../wdrozenie/wdroz.sh sudoku"

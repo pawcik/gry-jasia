@@ -1,6 +1,8 @@
 # Prywatne rzeczy i pliki narzędzi: nie trafiają do publicznego repo
 CLAUDE.local.md
 mise.local.toml
+serwer.local.env
+*.local.env
 start/porty.js
 .DS_Store
 .TODO.md

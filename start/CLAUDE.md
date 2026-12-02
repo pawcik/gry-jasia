@@ -20,15 +20,7 @@ Do not put the domain, the server name, an IP or router notes in this folder.
 
 - `mise run serwer` - live reload on port 8083 (Kraina Wiśni uses 8080, Statki 8081, Sudoku 8082).
 - `mise run graj` - opens `index.html`. The tiles still render from a file. The links need http or https, because a file has no hostname.
-- `mise run wdroz` - copies the page to the home server. `SERWER`, `DOMENA`, `PORT_START`, `PORT_STATKI` and `PORT_SUDOKU` live in `mise.local.toml` (not in git). The task uploads `/srv/start`, writes `porty.js` there from the two game ports, writes `/srv/caddy/start.Caddyfile`, and splices that block into `/srv/caddy/Caddyfile` between `# BEGIN start` and `# END start`. It reloads Caddy when the container is already running and does not recreate it, so the games keep running.
-
-One-time change on the shared `caddy` container, when a quiet moment is fine (it briefly drops the other games):
-
-- mount `-v /srv/start:/srv/start:ro`
-- publish the port from `PORT_START` (`-p` that port to itself)
-- pass `-e PORT_START=...` (the site block is `{$DOMENA}:{$PORT_START}`)
-
-`DOMENA` is already the environment variable the other games' Caddy uses.
+- `mise run wdroz` - calls `../wdrozenie/wdroz.sh start`. `SERWER`, `DOMENA`, `LAN_IP`, `PORT_START`, `PORT_STATKI`, `PORT_SUDOKU` and `PORT_PODGLAD` live in `mise.local.toml` or `wdrozenie/serwer.local.env` (not in git). The script uploads `/srv/start` after saving `/srv/start.bak-<czas>`, writes `porty.js` there from `PORT_STATKI` and `PORT_SUDOKU`, and puts this site's block into `/srv/caddy/Caddyfile` between `# BEGIN start` and `# END start`. The shared script mounts `/srv/start` into Caddy and publishes `PORT_START` when it recreates that container. It reloads Caddy when only the file changed. See the root `CLAUDE.md`.
 
 ## Code structure
 
@@ -37,4 +29,4 @@ One-time change on the shared `caddy` container, when a quiet moment is fine (it
 - `strona.js` - builds one tile per line. `adresGry` makes the link. Text goes in with `textContent`.
 - `index.html` / `style.css` - light paper page. One column of wide tiles on a phone, two columns from 720px. Safe areas for an iPhone. The whole tile is the link, tall enough for a finger.
 - `ikona.svg` - the tab icon: two small tiles.
-- `wdrozenie/Caddyfile` - this site's block only. `mise run wdroz` inserts it and does not replace the shared Caddyfile.
+- `wdrozenie/Caddyfile` - this site's block only. `mise run wdroz` places it between `# BEGIN start` and `# END start` in the Caddyfile built by `wdrozenie/wdroz.sh`.
