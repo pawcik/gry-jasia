@@ -20,7 +20,7 @@ Do not put the domain, the server name, an IP or router notes in this folder.
 
 - `mise run serwer` - live reload on port 8083 (Kraina Wiśni uses 8080, Statki 8081, Sudoku 8082).
 - `mise run graj` - opens `index.html`. The tiles still render from a file. The links need http or https, because a file has no hostname.
-- `mise run wdroz` - calls `../wdrozenie/wdroz.sh start`. `SERWER`, `DOMENA`, `LAN_IP`, `PORT_START`, `PORT_STATKI`, `PORT_SUDOKU` and `PORT_PODGLAD` live in `mise.local.toml` or `wdrozenie/serwer.local.env` (not in git). The script uploads `/srv/start` after saving `/srv/start.bak-<czas>`, writes `porty.js` there from `PORT_STATKI` and `PORT_SUDOKU`, and puts this site's block into `/srv/caddy/Caddyfile` between `# BEGIN start` and `# END start`. The shared script mounts `/srv/start` into Caddy and publishes `PORT_START` when it recreates that container. It reloads Caddy when only the file changed. See the root `CLAUDE.md`.
+- `mise run wdroz` - calls `../wdrozenie/wdroz.sh start`. `SERWER`, `DOMENA`, `LAN_IP`, `PORT_START`, `PORT_STATKI`, `PORT_SUDOKU` and `PORT_PODGLAD` live in `mise.local.toml` or `wdrozenie/serwer.local.env` (not in git). The script uploads `/srv/start` after saving `/srv/start.bak-<czas>`, writes `porty.js` there from `PORT_STATKI` and `PORT_SUDOKU`, and writes this site's block to `/srv/caddy/sites/30-start.caddy`. It does not change the main Caddyfile and does not recreate the caddy container. It reloads Caddy when the site file changed. See the root `CLAUDE.md`.
 
 ## Code structure
 
@@ -29,4 +29,4 @@ Do not put the domain, the server name, an IP or router notes in this folder.
 - `strona.js` - builds one tile per line. `adresGry` makes the link. Text goes in with `textContent`.
 - `index.html` / `style.css` - light paper page. One column of wide tiles on a phone, two columns from 720px. Safe areas for an iPhone. The whole tile is the link, tall enough for a finger.
 - `ikona.svg` - the tab icon: two small tiles.
-- `wdrozenie/Caddyfile` - this site's block only. `mise run wdroz` places it between `# BEGIN start` and `# END start` in the Caddyfile built by `wdrozenie/wdroz.sh`.
+- `wdrozenie/Caddyfile` - this site's block only. `mise run wdroz` writes it to `/srv/caddy/sites/30-start.caddy`.

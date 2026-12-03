@@ -28,14 +28,14 @@ Holding a cell that is not a printed given (about 450 ms; a small finger wobble 
 
 Własna plansza is the editor. The player fills givens, then "Czy jest jedno rozwiązanie?" counts solutions (it stops at two). It says if there is one, none, or more than one, or if the check ran out of time. One solution can be played, saved on the device, and copied as a short code `S1.<size>.<L|M|T|E|W>.<grid>` (`.` is empty). On http(s) the box also contains a link `?p=`. Pasting a code or a link loads it. A link opened in the address bar starts the puzzle when it has one solution.
 
-There is no Node game server. Caddy serves the files. `mise run wdroz` calls `../wdrozenie/wdroz.sh sudoku`, which stamps the version into a temporary copy, uploads that copy to `/srv/sudoku` (with a timestamped backup), and rebuilds this game's block in the shared Caddyfile. Static files do not get their own container. Caddy is only recreated when its run config changed; otherwise it is reloaded. See the root `CLAUDE.md`.
+There is no Node game server. Caddy serves the files. `mise run wdroz` calls `../wdrozenie/wdroz.sh sudoku`, which stamps the version into a temporary copy, uploads that copy to `/srv/sudoku` (with a timestamped backup), and writes this game's block to `/srv/caddy/sites/20-sudoku.caddy`. Static files do not get their own container. The script reloads Caddy and does not recreate it. See the root `CLAUDE.md`.
 
 ## How to run
 
 - `mise run serwer` - live reload on port 8082 (Kraina Wiśni uses 8080, Statki 8081).
 - `mise run graj` - opens `index.html`. The generator works from a file too. The installable offline copy needs http or https, because a service worker does not run from `file://`.
 - `mise run test` - generator, unique-solution check, Sprawdź, the two-step hint, the code format, where the quick-entry popover sits, the offline update strip, the version stamp, and the puzzle clock.
-- `mise run wdroz` - calls `../wdrozenie/wdroz.sh sudoku`. `SERWER`, `DOMENA`, `LAN_IP`, `PORT_SUDOKU` and the other game ports live in `mise.local.toml` or `wdrozenie/serwer.local.env` (not in git). The script stamps the version into a temporary copy (see Version on deploy), uploads that copy to `/srv/sudoku` after saving `/srv/sudoku.bak-<czas>`, and puts this site's block into `/srv/caddy/Caddyfile` between `# BEGIN sudoku` and `# END sudoku`. The shared script also mounts `/srv/sudoku` into Caddy and publishes `PORT_SUDOKU` when it has to recreate that container. It reloads Caddy when only the file changed. The git checkout keeps `dev`. Do not put the real domain or the forwarded port in git.
+- `mise run wdroz` - calls `../wdrozenie/wdroz.sh sudoku`. `SERWER`, `DOMENA`, `LAN_IP`, `PORT_SUDOKU` and the other game ports live in `mise.local.toml` or `wdrozenie/serwer.local.env` (not in git). The script stamps the version into a temporary copy (see Version on deploy), uploads that copy to `/srv/sudoku` after saving `/srv/sudoku.bak-<czas>`, and writes this site's block to `/srv/caddy/sites/20-sudoku.caddy`. It does not change the main Caddyfile and does not recreate the caddy container. It reloads Caddy when the site file changed. The git checkout keeps `dev`. Do not put the real domain or the forwarded port in git.
 
 ## Version on deploy
 
@@ -81,4 +81,4 @@ HTML buttons, not a canvas. There is no `krokGry` loop: the board does not anima
 - `manifest.webmanifest` - installable PWA, `standalone`, paper colour.
 - `paczki/zestaw-1.json` - a few ready puzzles. Play does not need them.
 - `test.js` - `mise run test`.
-- `wdrozenie/Caddyfile` - the site block only.
+- `wdrozenie/Caddyfile` - the site block only. Deploy writes it to `/srv/caddy/sites/20-sudoku.caddy`.

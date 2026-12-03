@@ -26,6 +26,7 @@ PORT_STATKI=${PORT_STATKI-}
 PORT_SUDOKU=${PORT_SUDOKU-}
 PORT_START=${PORT_START-}
 PORT_PODGLAD=${PORT_PODGLAD-}
+PORT_OWNTRACKS=${PORT_OWNTRACKS-}
 
 SUCHY=0
 CEL=
@@ -58,10 +59,18 @@ Jak któraś nie wstanie wcześniej, dalsze gry zostają po staremu.
 Jak HTTP nie jest 200 albo pamięć się nie zgadza, wracają pliki i kontenery z tego przebiegu.
 
 Podgląd: plików w /srv/podglad/statki skrypt nie rusza.
-Pilnuje tylko kontenera (limity i uruchomienie).
+Pilnuje tylko kontenera podglądu i pliku 40-podglad-statki.caddy.
 
-Pierwszy raz na serwerze puść jedną grę, na przykład start.
-Odtworzenie Caddy na chwilę przerywa strony.
+Główny plik /srv/caddy/Caddyfile należy do DevOps. Skrypt go nie zapisuje.
+Zapisuje tylko plik strony wdrażanej gry w /srv/caddy/sites/ i przeładowuje Caddy.
+Kontenera caddy nie odtwarza. Jak brakuje montowania sites albo portu OwnTracks,
+mówi o tym i zostawia kontener.
+
+Cel caddy nic nie zapisuje.
+Cel podglad-statki zapisuje tylko 40-podglad-statki.caddy.
+
+Nie rób prawdziwego wdrożenia, dopóki DevOps nie doda importu i montowania sites.
+Przed tym zapis i przeładowanie nie zmieniają działających stron.
 EOF
 }
 
@@ -170,7 +179,7 @@ uzupelnij_z_pliku() {
     linia=${linia#export }
     klucz=${linia%%[= ]*}
     case $klucz in
-      SERWER|DOMENA|LAN_IP|ADRES_LAN|PORT_PUBLICZNY|PORT_STATKI|PORT_SUDOKU|PORT_START|PORT_PODGLAD) ;;
+      SERWER|DOMENA|LAN_IP|ADRES_LAN|PORT_PUBLICZNY|PORT_STATKI|PORT_SUDOKU|PORT_START|PORT_PODGLAD|PORT_OWNTRACKS) ;;
       *) continue ;;
     esac
     case $klucz in
@@ -183,6 +192,7 @@ uzupelnij_z_pliku() {
       PORT_SUDOKU) [ -n "$PORT_SUDOKU" ] && continue ;;
       PORT_START) [ -n "$PORT_START" ] && continue ;;
       PORT_PODGLAD) [ -n "$PORT_PODGLAD" ] && continue ;;
+      PORT_OWNTRACKS) [ -n "$PORT_OWNTRACKS" ] && continue ;;
     esac
     reszta=${linia#*=}
     wartosc=$(printf '%s' "$reszta" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/[[:space:]]*#.*$//')
@@ -200,6 +210,7 @@ uzupelnij_z_pliku() {
       PORT_SUDOKU) PORT_SUDOKU=$wartosc ;;
       PORT_START) PORT_START=$wartosc ;;
       PORT_PODGLAD) PORT_PODGLAD=$wartosc ;;
+      PORT_OWNTRACKS) PORT_OWNTRACKS=$wartosc ;;
     esac
   done < "$plik"
 }
@@ -263,6 +274,14 @@ sprawdz_konfiguracje() {
   fi
   if [ "$PORT_PUBLICZNY" = 80 ] || [ "$PORT_SUDOKU" = 80 ] || [ "$PORT_START" = 80 ] || [ "$PORT_PODGLAD" = 80 ]; then
     blad "Port gry nie może być 80."
+  fi
+  if [ -n "$PORT_OWNTRACKS" ]; then
+    if ! sprawdz_port "$PORT_OWNTRACKS"; then
+      blad "Port OwnTracks ma być liczbą od 1 do 65535."
+    fi
+    if [ "$PORT_OWNTRACKS" = 80 ] || [ "$PORT_OWNTRACKS" = "$PORT_PUBLICZNY" ] || [ "$PORT_OWNTRACKS" = "$PORT_SUDOKU" ] || [ "$PORT_OWNTRACKS" = "$PORT_START" ] || [ "$PORT_OWNTRACKS" = "$PORT_PODGLAD" ]; then
+      blad "Port OwnTracks ma być inny niż 80 i porty gier."
+    fi
   fi
   stary_ifs=$IFS
   IFS=.
@@ -619,15 +638,15 @@ EOF
 
 odczyt_kontenera() {
   nazwa=$1
-  case $nazwa in
-    statki|caddy|podglad-statki) ;;
-    *) blad "Zła nazwa kontenera." ;;
-  esac
+case $nazwa in
+  statki|podglad-statki) ;;
+  *) blad "Zła nazwa kontenera." ;;
+esac
   na_serwerze odczyt "stan kontenera" "$nazwa" <<'EOF'
 set -eu
 nazwa=$1
 case $nazwa in
-  statki|caddy|podglad-statki) ;;
+  statki|podglad-statki) ;;
   *) printf '%s\n' "Zła nazwa." >&2; exit 1 ;;
 esac
 if ! linia=$(docker inspect -f '{{.State.Running}}|{{.State.Restarting}}|{{.State.Status}}|{{.HostConfig.Memory}}|{{.HostConfig.MemorySwap}}|{{index .Config.Labels "gry.uruchomienie"}}|{{index .Config.Labels "gry.pliki"}}' "$nazwa" 2>/dev/null); then
@@ -717,6 +736,10 @@ lista_argumentow_caddy() {
   zapisz_argument "$PORT_SUDOKU:$PORT_SUDOKU" "$lista"
   zapisz_argument -p "$lista"
   zapisz_argument "$PORT_PODGLAD:$PORT_PODGLAD" "$lista"
+  if [ -n "$PORT_OWNTRACKS" ]; then
+    zapisz_argument -p "$lista"
+    zapisz_argument "$PORT_OWNTRACKS:$PORT_OWNTRACKS" "$lista"
+  fi
   zapisz_argument -e "$lista"
   zapisz_argument "DOMENA=$DOMENA" "$lista"
   zapisz_argument -e "$lista"
@@ -729,6 +752,8 @@ lista_argumentow_caddy() {
   zapisz_argument "PORT_PODGLAD=$PORT_PODGLAD" "$lista"
   zapisz_argument -v "$lista"
   zapisz_argument "$SRV/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" "$lista"
+  zapisz_argument -v "$lista"
+  zapisz_argument "$SRV/caddy/sites:/etc/caddy/sites:ro" "$lista"
   zapisz_argument -v "$lista"
   zapisz_argument caddy_data:/data "$lista"
   zapisz_argument -v "$lista"
@@ -768,7 +793,10 @@ tekst_node() {
   } | skrot_pliku_ze_strumienia
 }
 
-tekst_caddy() {
+# Opis oczekiwanego kontenera caddy. Skrót z tego idzie do etykiety
+# gry.uruchomienie, żeby DevOps ustawił ten sam przy jednorazowym odtworzeniu.
+# Ten skrypt porównuje opis ze stanem i nie uruchamia kontenera.
+opis_caddy() {
   {
     printf '%s\n' "nazwa=caddy"
     printf '%s\n' "obraz=caddy:2-alpine"
@@ -781,17 +809,26 @@ tekst_caddy() {
     printf '%s\n' "port=$PORT_PUBLICZNY:$PORT_PUBLICZNY"
     printf '%s\n' "port=$PORT_SUDOKU:$PORT_SUDOKU"
     printf '%s\n' "port=$PORT_PODGLAD:$PORT_PODGLAD"
+    if [ -n "$PORT_OWNTRACKS" ]; then
+      printf '%s\n' "port=$PORT_OWNTRACKS:$PORT_OWNTRACKS"
+    fi
     printf '%s\n' "env=DOMENA=$DOMENA"
     printf '%s\n' "env=PORT_START=$PORT_START"
     printf '%s\n' "env=PORT_PUBLICZNY=$PORT_PUBLICZNY"
     printf '%s\n' "env=PORT_SUDOKU=$PORT_SUDOKU"
     printf '%s\n' "env=PORT_PODGLAD=$PORT_PODGLAD"
     printf '%s\n' "montowanie=$SRV/caddy/Caddyfile:/etc/caddy/Caddyfile:ro"
+    printf '%s\n' "montowanie=$SRV/caddy/sites:/etc/caddy/sites:ro"
     printf '%s\n' "montowanie=caddy_data:/data"
     printf '%s\n' "montowanie=caddy_config:/config"
     printf '%s\n' "montowanie=$SRV/sudoku:/srv/sudoku:ro"
     printf '%s\n' "montowanie=$SRV/start:/srv/start:ro"
-  } | skrot_pliku_ze_strumienia
+  }
+}
+
+tekst_caddy() {
+  opis_caddy "$1" "$2" > "$PRACA/opis-caddy"
+  skrot_pliku "$PRACA/opis-caddy"
 }
 
 uruchom_kontener() {
@@ -817,11 +854,11 @@ if [ "$1" != "--" ]; then
 fi
 shift
 case $nazwa in
-  statki|caddy|podglad-statki) ;;
+  statki|podglad-statki) ;;
   *) printf '%s\n' "Zła nazwa." >&2; exit 1 ;;
 esac
 case $obraz in
-  node:22-alpine|caddy:2-alpine) ;;
+  node:22-alpine) ;;
   *) printf '%s\n' "Zły obraz." >&2; exit 1 ;;
 esac
 case $pauza in *[!0-9]*) exit 1 ;; esac
@@ -853,24 +890,17 @@ if docker inspect "$nazwa" >/dev/null 2>&1; then
   docker stop -t 5 "$nazwa" >/dev/null 2>&1 || true
   docker rename "$nazwa" "${nazwa}.gry-poprzedni"
 fi
-if [ "$obraz" = "node:22-alpine" ]; then
-  if ! docker run "$@" "$obraz" node serwer.js >/dev/null; then
-    if [ "$byl" -eq 1 ]; then
-      docker rename "${nazwa}.gry-poprzedni" "$nazwa" >/dev/null 2>&1 || true
-      docker start "$nazwa" >/dev/null 2>&1 || true
-    fi
-    printf '%s\n' CHORY
-    exit 1
+if [ "$obraz" != "node:22-alpine" ]; then
+  printf '%s\n' "Zły obraz." >&2
+  exit 1
+fi
+if ! docker run "$@" "$obraz" node serwer.js >/dev/null; then
+  if [ "$byl" -eq 1 ]; then
+    docker rename "${nazwa}.gry-poprzedni" "$nazwa" >/dev/null 2>&1 || true
+    docker start "$nazwa" >/dev/null 2>&1 || true
   fi
-else
-  if ! docker run "$@" "$obraz" >/dev/null; then
-    if [ "$byl" -eq 1 ]; then
-      docker rename "${nazwa}.gry-poprzedni" "$nazwa" >/dev/null 2>&1 || true
-      docker start "$nazwa" >/dev/null 2>&1 || true
-    fi
-    printf '%s\n' CHORY
-    exit 1
-  fi
+  printf '%s\n' CHORY
+  exit 1
 fi
 ok=0
 i=0
@@ -1005,106 +1035,251 @@ bez_opcji_globalnych() {
   ' "$1"
 }
 
-opcje_globalne() {
-  awk '
-    $0 == "{" { p = 1 }
-    p { print }
-    p && $0 == "}" { exit }
-  ' "$1"
+odczyt_ksztaltu_caddy() {
+  na_serwerze odczyt "kształt caddy" caddy <<'EOF'
+set -eu
+nazwa=$1
+case $nazwa in
+  caddy) ;;
+  *) printf '%s\n' "Zła nazwa." >&2; exit 1 ;;
+esac
+if ! docker inspect "$nazwa" >/dev/null 2>&1; then
+  printf '%s\n' BRAK
+  exit 0
+fi
+docker inspect -f '{{range .HostConfig.Binds}}B {{.}}{{"\n"}}{{end}}{{range $p, $b := .HostConfig.PortBindings}}P {{$p}}{{"\n"}}{{end}}L {{index .Config.Labels "gry.uruchomienie"}}' "$nazwa"
+EOF
 }
 
-zloz_caddyfile() {
-  cel=$PRACA/Caddyfile
-  statki_plik=$KORZEN/statki/wdrozenie/Caddyfile
-  {
-    printf '%s\n' "# Złożone przez wdrozenie/wdroz.sh. Następne wdrożenie nadpisze ten plik."
-    opcje_globalne "$statki_plik"
-    printf '\n'
-    for blok in statki sudoku start podglad; do
-      case $blok in
-        statki) zrodlo=$KORZEN/statki/wdrozenie/Caddyfile; znacznik=statki ;;
-        sudoku) zrodlo=$KORZEN/sudoku/wdrozenie/Caddyfile; znacznik=sudoku ;;
-        start) zrodlo=$KORZEN/start/wdrozenie/Caddyfile; znacznik=start ;;
-        podglad) zrodlo=$KORZEN/statki/wdrozenie/Caddyfile.podglad; znacznik=podglad-statki ;;
+odczyt_importu_caddy() {
+  plik=$SRV/caddy/Caddyfile
+  if ! sprawdz_sciezke "$plik"; then
+    blad "Zła ścieżka na serwerze."
+  fi
+  na_serwerze odczyt "import caddy" "$plik" <<'EOF'
+set -eu
+plik=$1
+if [ ! -f "$plik" ]; then
+  printf '%s\n' BEZ
+  exit 0
+fi
+if grep -E '^[[:space:]]*import[[:space:]].*sites' "$plik" >/dev/null 2>&1; then
+  printf '%s\n' JEST
+else
+  printf '%s\n' BEZ
+fi
+EOF
+}
+
+# Tylko odczyt. Brak montowania albo portu jest komunikatem, nie odtworzeniem.
+sprawdz_caddy() {
+  pam=$(limit_pamieci caddy)
+  swap=$(limit_swapu caddy)
+  HASH_RUN=$(tekst_caddy "$pam" "$swap")
+  if ! grep -Fxq "montowanie=$SRV/caddy/sites:/etc/caddy/sites:ro" "$PRACA/opis-caddy"; then
+    blad "Opis caddy nie zawiera montowania sites."
+  fi
+  if [ -n "$PORT_OWNTRACKS" ]; then
+    if ! grep -Fxq "port=$PORT_OWNTRACKS:$PORT_OWNTRACKS" "$PRACA/opis-caddy"; then
+      blad "Opis caddy nie zawiera portu OwnTracks."
+    fi
+  fi
+  lista=$PRACA/args-caddy
+  lista_argumentow_caddy "$pam" "$swap" "$HASH_RUN" "$lista"
+  if ! grep -Fxq "$SRV/caddy/sites:/etc/caddy/sites:ro" "$lista"; then
+    blad "Lista caddy nie zawiera montowania sites."
+  fi
+  if [ -n "$PORT_OWNTRACKS" ]; then
+    if ! grep -Fxq "$PORT_OWNTRACKS:$PORT_OWNTRACKS" "$lista"; then
+      blad "Lista caddy nie zawiera portu OwnTracks."
+    fi
+  fi
+  ksztalt=$(odczyt_ksztaltu_caddy)
+  if [ "$ksztalt" = BRAK ]; then
+    printf '%s\n' "caddy: nie ma kontenera. Nie tworzę go."
+  else
+    ma_montowanie=0
+    ma_port=0
+    etykieta=
+    printf '%s\n' "$ksztalt" > "$PRACA/ksztalt-caddy"
+    while IFS= read -r linia || [ -n "$linia" ]; do
+      case $linia in
+        "B $SRV/caddy/sites:/etc/caddy/sites"*) ma_montowanie=1 ;;
+        L\ *) etykieta=${linia#L } ;;
+        L) etykieta= ;;
       esac
-      printf '%s\n' "# BEGIN $znacznik"
-      bez_opcji_globalnych "$zrodlo"
-      printf '%s\n' "# END $znacznik"
-      printf '\n'
-    done
-  } > "$cel"
-  printf '%s\n' "$cel"
+      if [ -n "$PORT_OWNTRACKS" ]; then
+        case $linia in
+          "P $PORT_OWNTRACKS/tcp") ma_port=1 ;;
+        esac
+      fi
+    done < "$PRACA/ksztalt-caddy"
+    if [ "$ma_montowanie" -ne 1 ]; then
+      printf '%s\n' "caddy: kontener nie montuje katalogu sites do /etc/caddy/sites. Nie odtwarzam kontenera."
+    fi
+    if [ -n "$PORT_OWNTRACKS" ]; then
+      if [ "$ma_port" -ne 1 ]; then
+        printf '%s\n' "caddy: kontener nie publikuje portu OwnTracks. Nie odtwarzam kontenera."
+      fi
+      if [ "$etykieta" != "$HASH_RUN" ]; then
+        printf '%s\n' "caddy: skrót uruchomienia różni się od oczekiwanego. Nie odtwarzam kontenera."
+      else
+        printf '%s\n' "caddy: skrót uruchomienia zgodny."
+      fi
+    fi
+  fi
+  if [ -z "$PORT_OWNTRACKS" ]; then
+    printf '%s\n' "caddy: port OwnTracks nie jest ustawiony. Pomijam sprawdzenie portu i skrótu uruchomienia."
+  fi
+  printf '%s\n' "caddy: kontenera nie odtwarzam."
+  import=$(odczyt_importu_caddy)
+  if [ "$import" != JEST ]; then
+    printf '%s\n' "caddy: główny plik nie importuje sites. Zapis pliku strony i przeładowanie nie zmienią działających stron, dopóki DevOps nie doda importu."
+  fi
 }
 
-zapisz_caddyfile() {
-  lokalny=$1
-  cel=$SRV/caddy/Caddyfile
-  bak=$SRV/caddy.bak-wdroz-$TS
+zapisz_plik_strony() {
+  gra=$1
+  case $gra in
+    statki)
+      nazwa=10-statki.caddy
+      zrodlo=$KORZEN/statki/wdrozenie/Caddyfile
+      ;;
+    sudoku)
+      nazwa=20-sudoku.caddy
+      zrodlo=$KORZEN/sudoku/wdrozenie/Caddyfile
+      ;;
+    start)
+      nazwa=30-start.caddy
+      zrodlo=$KORZEN/start/wdrozenie/Caddyfile
+      ;;
+    podglad-statki)
+      nazwa=40-podglad-statki.caddy
+      zrodlo=$KORZEN/statki/wdrozenie/Caddyfile.podglad
+      ;;
+    *) blad "Zła strona." ;;
+  esac
+  lokalny=$PRACA/blok-$gra.caddy
+  bez_opcji_globalnych "$zrodlo" > "$lokalny"
+  cel=$SRV/caddy/sites/$nazwa
+  bak=$cel.bak-wdroz-$TS
   if ! sprawdz_sciezke "$cel" || ! sprawdz_sciezke "$bak"; then
     blad "Zła ścieżka na serwerze."
   fi
   skrot_l=$(skrot_pliku "$lokalny")
   skrot_z=$(skrot_zdalnego_pliku "$cel")
   if [ "$skrot_l" = "$skrot_z" ]; then
-    printf '%s\n' "caddy: ustawienia bez zmian"
-    CADDY_ZMIENIONY=0
+    printf '%s\n' "$gra: plik strony bez zmian"
     return 0
   fi
   if [ "$SUCHY" = 1 ]; then
-    printf '%s\n' "suchy: caddy — zapisałbym ustawienia (z kopią)"
-    CADDY_ZMIENIONY=1
+    printf '%s\n' "suchy: $gra — zapisałbym plik strony (z kopią)"
+    STRONY_ZMIENIONE=1
     return 0
   fi
   {
-    cat <<EOF
+    cat <<'EOF'
 set -eu
-cel=$(zacytuj "$cel")
-bak=$(zacytuj "$bak")
-mkdir -p "\$(dirname "\$cel")" "\$bak"
-if [ -f "\$cel" ]; then
-  cp -a "\$cel" "\$bak/Caddyfile"
+cel=$1
+bak=$2
+case $cel in
+  /srv/caddy/sites/10-statki.caddy|/srv/caddy/sites/20-sudoku.caddy|/srv/caddy/sites/30-start.caddy|/srv/caddy/sites/40-podglad-statki.caddy) ;;
+  *wdroz-test/srv/caddy/sites/10-statki.caddy|*wdroz-test/srv/caddy/sites/20-sudoku.caddy|*wdroz-test/srv/caddy/sites/30-start.caddy|*wdroz-test/srv/caddy/sites/40-podglad-statki.caddy) ;;
+  *) printf '%s\n' "Zła ścieżka." >&2; exit 1 ;;
+esac
+case $bak in
+  "$cel.bak-wdroz-"*) ;;
+  *) printf '%s\n' "Zła kopia." >&2; exit 1 ;;
+esac
+katalog=$(dirname "$cel")
+byl=1
+if [ ! -d "$katalog" ]; then
+  byl=0
 fi
-cat > "\$cel.tmp" << 'WDROZ_KONIEC_CADDYFILE_8f3a'
+mkdir -p "$katalog"
+mial=0
+if [ -f "$cel" ]; then
+  mial=1
+  cp -a "$cel" "$bak"
+fi
+cat > "$cel.tmp" << 'WDROZ_KONIEC_STRONY_8f3a'
 EOF
     cat "$lokalny"
     cat <<'EOF'
-WDROZ_KONIEC_CADDYFILE_8f3a
+WDROZ_KONIEC_STRONY_8f3a
 if [ -f "$cel" ]; then
   cat "$cel.tmp" > "$cel"
 else
   mv "$cel.tmp" "$cel"
 fi
 rm -f "$cel.tmp"
-printf '%s\n' OK
+printf '%s\n' "OK $mial $byl"
 EOF
-  } > "$PRACA/zapis-caddy.sh"
-  wynik=$(na_serwerze zmiana "zapisuję ustawienia caddy" < "$PRACA/zapis-caddy.sh")
-  if [ "$wynik" != OK ]; then
-    blad "Nie udało się zapisać ustawień caddy."
+  } > "$PRACA/zapis-strone.sh"
+  wynik=$(na_serwerze zmiana "zapisuję plik strony" "$cel" "$bak" < "$PRACA/zapis-strone.sh")
+  case $wynik in
+    "OK 0 0"|"OK 0 1"|"OK 1 0"|"OK 1 1") ;;
+    *) blad "$gra: nie udało się zapisać pliku strony." ;;
+  esac
+  mial=${wynik#OK }
+  byl=${mial##* }
+  mial=${mial%% *}
+  if [ "$byl" = 0 ]; then
+    printf '%s\n' "caddy: nie było katalogu sites, tworzę go. Głównego pliku nie ruszam."
   fi
-  CADDY_ZMIENIONY=1
-  CADDY_BAK=$bak
-  printf '%s\n' "caddy: ustawienia zapisane, kopia caddy.bak-wdroz-$TS"
+  printf '%s|%s|%s|%s\n' "$gra" "$cel" "$bak" "$mial" >> "$PRACA/strony"
+  STRONY_ZMIENIONE=1
+  printf '%s\n' "$gra: plik strony zapisany, kopia ${nazwa}.bak-wdroz-$TS"
 }
 
-przywroc_caddyfile() {
-  if [ "$SUCHY" = 1 ] || [ -z "${CADDY_BAK:-}" ]; then
+przywroc_plik_strony() {
+  cel=$1
+  bak=$2
+  mial=$3
+  if [ "$SUCHY" = 1 ] || [ -z "$cel" ]; then
     return 0
   fi
-  na_serwerze zmiana "przywracam ustawienia caddy" "$SRV/caddy/Caddyfile" "$CADDY_BAK" <<'EOF'
+  na_serwerze zmiana "przywracam plik strony" "$cel" "$bak" "$mial" <<'EOF'
 set -eu
 cel=$1
 bak=$2
-if [ -f "$bak/Caddyfile" ]; then
-  cat "$bak/Caddyfile" > "$cel"
-elif [ -f "$cel" ]; then
+mial=$3
+case $cel in
+  /srv/caddy/sites/10-statki.caddy|/srv/caddy/sites/20-sudoku.caddy|/srv/caddy/sites/30-start.caddy|/srv/caddy/sites/40-podglad-statki.caddy) ;;
+  *wdroz-test/srv/caddy/sites/10-statki.caddy|*wdroz-test/srv/caddy/sites/20-sudoku.caddy|*wdroz-test/srv/caddy/sites/30-start.caddy|*wdroz-test/srv/caddy/sites/40-podglad-statki.caddy) ;;
+  *) printf '%s\n' "Zła ścieżka." >&2; exit 1 ;;
+esac
+case $bak in
+  "$cel.bak-wdroz-"*) ;;
+  *) printf '%s\n' "Zła kopia." >&2; exit 1 ;;
+esac
+case $mial in
+  0|1) ;;
+  *) printf '%s\n' "Zła kopia." >&2; exit 1 ;;
+esac
+if [ "$mial" = 1 ] && [ -f "$bak" ]; then
+  cat "$bak" > "$cel"
+elif [ "$mial" = 0 ]; then
   rm -f "$cel"
 fi
 printf '%s\n' OK
 EOF
 }
 
+przywroc_strony() {
+  if [ "$SUCHY" = 1 ] || [ ! -f "$PRACA/strony" ]; then
+    return 0
+  fi
+  while IFS='|' read -r gra cel bak mial || [ -n "$gra" ]; do
+    [ -n "$gra" ] || continue
+    przywroc_plik_strony "$cel" "$bak" "$mial"
+  done < "$PRACA/strony"
+}
+
 przeladuj_caddy() {
+  if [ "$STRONY_ZMIENIONE" != 1 ]; then
+    return 0
+  fi
   if [ "$SUCHY" = 1 ]; then
     printf '%s\n' "suchy: caddy — przeładowałbym ustawienia"
     return 0
@@ -1117,40 +1292,13 @@ EOF
     printf '%s\n' "caddy: ustawienia przeładowane"
     return 0
   fi
-  printf '%s\n' "caddy: przeładowanie nie wyszło. Przywracam poprzednie ustawienia." >&2
-  przywroc_caddyfile
-  na_serwerze zmiana "wracam do starych ustawień caddy" <<'EOF' || true
+  printf '%s\n' "caddy: przeładowanie nie wyszło. Przywracam pliki stron z tego wdrożenia." >&2
+  przywroc_strony
+  na_serwerze zmiana "wracam do starych plików stron" <<'EOF' || true
 set -eu
 docker exec caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null
 EOF
   exit 1
-}
-
-uzgodnij_caddy() {
-  pam=$(limit_pamieci caddy)
-  swap=$(limit_swapu caddy)
-  HASH_RUN=$(tekst_caddy "$pam" "$swap")
-  HASH_PLIKI=-
-  if trzeba_odtworzyc caddy "$HASH_RUN" "$HASH_PLIKI"; then
-    if [ "$SUCHY" = 1 ]; then
-      printf '%s\n' "suchy: caddy — odtworzyłbym kontener, pamięć ${pam}/${swap}"
-      return 0
-    fi
-    lista=$PRACA/args-caddy
-    lista_argumentow_caddy "$pam" "$swap" "$HASH_RUN" "$lista"
-    wynik_kontenera=$(uruchom_kontener caddy caddy:2-alpine "$lista" || true)
-    if [ "$wynik_kontenera" != ZDROWY ]; then
-      printf '%s\n' "caddy: kontener nie wstał. Przywracam poprzedni kontener i ustawienia." >&2
-      przywroc_caddyfile
-      exit 1
-    fi
-    printf '%s\n' caddy >> "$PRACA/odtworzone"
-    printf '%s\n' "caddy: kontener odtworzony, pamięć ${pam}/${swap}"
-  elif [ "$CADDY_ZMIENIONY" -eq 1 ]; then
-    przeladuj_caddy
-  else
-    printf '%s\n' "caddy: kontener bez zmian, pamięć ${pam}/${swap}"
-  fi
 }
 
 sprawdz_http() {
@@ -1236,14 +1384,14 @@ gra_w_liscie() {
 przywroc_kontener() {
   nazwa=$1
   case $nazwa in
-    statki|caddy|podglad-statki) ;;
+    statki|podglad-statki) ;;
     *) blad "Zła nazwa kontenera." ;;
   esac
   na_serwerze zmiana "przywracam kontener" "$nazwa" <<'EOF'
 set -eu
 nazwa=$1
 case $nazwa in
-  statki|caddy|podglad-statki) ;;
+  statki|podglad-statki) ;;
   *) printf '%s\n' "Zła nazwa." >&2; exit 1 ;;
 esac
 if docker inspect "${nazwa}.gry-poprzedni" >/dev/null 2>&1; then
@@ -1265,17 +1413,18 @@ cofnij_wdrozenie() {
       przywroc_pliki "$cel" "$bak" "$mial"
     done < "$PRACA/wyslane"
   fi
-  if [ "$CADDY_ZMIENIONY" = 1 ]; then
-    przywroc_caddyfile
-  fi
   if [ -f "$PRACA/odtworzone" ]; then
     while IFS= read -r nazwa || [ -n "$nazwa" ]; do
       [ -n "$nazwa" ] || continue
+      case $nazwa in
+        caddy) continue ;;
+      esac
       przywroc_kontener "$nazwa"
     done < "$PRACA/odtworzone"
   fi
-  if [ "$CADDY_ZMIENIONY" = 1 ] && ! grep -qx caddy "$PRACA/odtworzone" 2>/dev/null; then
-    na_serwerze zmiana "wracam do starych ustawień caddy" <<'EOF' || true
+  if [ "$STRONY_ZMIENIONE" = 1 ]; then
+    przywroc_strony
+    na_serwerze zmiana "wracam do starych plików stron" <<'EOF' || true
 set -eu
 docker exec caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null
 EOF
@@ -1293,7 +1442,7 @@ posprzataj_poprzednie() {
 set -eu
 nazwa=$1
 case $nazwa in
-  statki|caddy|podglad-statki) ;;
+  statki|podglad-statki) ;;
   *) exit 1 ;;
 esac
 docker rm -f "${nazwa}.gry-poprzedni" >/dev/null 2>&1 || true
@@ -1340,6 +1489,35 @@ przytnij 'statki.bak-wdroz-*'
 przytnij 'sudoku.bak-wdroz-*'
 przytnij 'start.bak-wdroz-*'
 przytnij 'caddy.bak-wdroz-*'
+sites=$srv/caddy/sites
+przytnij_pliki() {
+  prefiks=$1
+  if [ ! -d "$sites" ]; then
+    return 0
+  fi
+  find "$sites" -mindepth 1 -maxdepth 1 -type f -name "${prefiks}.bak-wdroz-*" | LC_ALL=C sort > "$srv/.wdroz-praca/kopie"
+  ile=$(wc -l < "$srv/.wdroz-praca/kopie" | tr -d ' ')
+  if [ "$ile" -le 3 ]; then
+    return 0
+  fi
+  skasuj=$((ile - 3))
+  i=0
+  while IFS= read -r kopia || [ -n "$kopia" ]; do
+    [ -n "$kopia" ] || continue
+    if [ "$i" -ge "$skasuj" ]; then
+      break
+    fi
+    case $kopia in
+      "$sites/${prefiks}.bak-wdroz-"*) rm -f "$kopia" ;;
+      *) printf '%s\n' "Zła kopia." >&2; exit 1 ;;
+    esac
+    i=$((i + 1))
+  done < "$srv/.wdroz-praca/kopie"
+}
+przytnij_pliki '10-statki.caddy'
+przytnij_pliki '20-sudoku.caddy'
+przytnij_pliki '30-start.caddy'
+przytnij_pliki '40-podglad-statki.caddy'
 rm -f "$srv/.wdroz-praca/kopie"
 printf '%s\n' OK
 EOF
@@ -1394,8 +1572,8 @@ main() {
   trap 'rm -rf "$PRACA"' EXIT
   : > "$PRACA/wyslane"
   : > "$PRACA/odtworzone"
-  CADDY_ZMIENIONY=0
-  CADDY_BAK=
+  : > "$PRACA/strony"
+  STRONY_ZMIENIONE=0
 
   if [ "$SUCHY" = 1 ]; then
     printf '%s\n' "Suchy przebieg. Nic nie zmieniam."
@@ -1420,37 +1598,46 @@ main() {
     wszystko|podglad-statki) uzgodnij_podglad ;;
   esac
 
-  plik_caddy=$(zloz_caddyfile)
-  zapisz_caddyfile "$plik_caddy"
-  uzgodnij_caddy
+  sprawdz_caddy
+  if [ "$CEL" = caddy ]; then
+    printf '%s\n' "caddy: głównego pliku nie zapisuję."
+  else
+    for gra in statki sudoku start podglad-statki; do
+      case $CEL in
+        wszystko) ;;
+        podglad-statki) [ "$gra" = podglad-statki ] || continue ;;
+        *) [ "$gra" = "$CEL" ] || continue ;;
+      esac
+      zapisz_plik_strony "$gra"
+    done
+    przeladuj_caddy
+  fi
 
-  for gra in statki podglad-statki sudoku start; do
-    case $CEL in
-      wszystko|caddy) ;;
-      podglad-statki) [ "$gra" = podglad-statki ] || continue ;;
-      *) gra_w_liscie "$gra" || continue ;;
-    esac
-    if ! sprawdz_http "$gra"; then
-      cofnij_wdrozenie "HTTP nie jest 200. Przywracam kontenery i pliki z tego wdrożenia."
-    fi
-  done
-  for nazwa in statki podglad-statki caddy; do
+  if [ "$CEL" != caddy ]; then
+    for gra in statki podglad-statki sudoku start; do
+      case $CEL in
+        wszystko) ;;
+        podglad-statki) [ "$gra" = podglad-statki ] || continue ;;
+        *) gra_w_liscie "$gra" || continue ;;
+      esac
+      if ! sprawdz_http "$gra"; then
+        cofnij_wdrozenie "HTTP nie jest 200. Przywracam kontenery gier i pliki z tego wdrożenia."
+      fi
+    done
+  fi
+  for nazwa in statki podglad-statki; do
     case $CEL in
       wszystko) ;;
-      caddy)
-        [ "$nazwa" = caddy ] || continue
-        ;;
+      caddy) continue ;;
       podglad-statki)
-        [ "$nazwa" = podglad-statki ] || [ "$nazwa" = caddy ] || continue
+        [ "$nazwa" = podglad-statki ] || continue
         ;;
       *)
-        if [ "$nazwa" != caddy ] && ! gra_w_liscie "$nazwa"; then
-          continue
-        fi
+        gra_w_liscie "$nazwa" || continue
         ;;
     esac
     if ! sprawdz_pamiec "$nazwa"; then
-      cofnij_wdrozenie "Pamięć się nie zgadza. Przywracam kontenery i pliki z tego wdrożenia."
+      cofnij_wdrozenie "Pamięć się nie zgadza. Przywracam kontenery gier i pliki z tego wdrożenia."
     fi
   done
   posprzataj_poprzednie

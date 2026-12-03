@@ -1,5 +1,5 @@
-# Strona startowa — sam ten blok, do wspólnego Caddyfile (obok gier).
-# Nie zastępuj całego pliku. mise run wdroz dopisuje go między znacznikami.
+# Strona startowa — sam ten blok, plik /srv/caddy/sites/30-start.caddy.
+# Nie zastępuje głównego Caddyfile.
 # Port jest w PORT_START (mise.local.toml), nie w tym pliku.
 # Pliki strony muszą być w kontenerze pod /srv/start (wolumin z hosta).
 

@@ -1,5 +1,6 @@
-# Caddy na domowym serwerze: daje grom https pod adresem z mise.local.toml.
-# Certyfikat od Let's Encrypt Caddy zdobywa i odnawia sam przez port 80.
+# Blok Statków. Skrypt wycina opcje w { } i zapisuje resztę jako
+# /srv/caddy/sites/10-statki.caddy. Głównego Caddyfile nie rusza.
+# Certyfikat i opcje globalne zostają w pliku DevOps.
 {
 	auto_https disable_redirects
 }
