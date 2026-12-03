@@ -1,5 +1,5 @@
-# Sudoku — sam ten blok, do wspólnego Caddyfile (obok Statków).
-# Nie zastępuj całego pliku. mise run wdroz dopisuje go między znacznikami.
+# Sudoku — sam ten blok, plik /srv/caddy/sites/20-sudoku.caddy.
+# Nie zastępuje głównego Caddyfile.
 # Port jest w PORT_SUDOKU (mise.local.toml), nie w tym pliku.
 # Pliki gry muszą być w kontenerze pod /srv/sudoku (wolumin z hosta).
 

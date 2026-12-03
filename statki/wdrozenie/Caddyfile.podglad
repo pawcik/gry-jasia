@@ -1,4 +1,5 @@
-# Podgląd Statków — osobny kontener, osobny port z mise.local.toml.
+# Podgląd Statków — plik /srv/caddy/sites/40-podglad-statki.caddy.
+# Osobny kontener, osobny port z mise.local.toml.
 {$DOMENA}:{$PORT_PODGLAD} {
 	reverse_proxy podglad-statki:8090
 }
