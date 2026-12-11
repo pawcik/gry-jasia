@@ -10,6 +10,12 @@ var path = require("path");
 var os = require("os");
 var zasady = require("./zasady.js");
 var awatary = require("./awatary.js");
+var robotLogika = require("./robot.js");
+
+// Robot ma stały numer, którego nie da się wylosować graczowi z telefonu.
+var ID_ROBOTA = "robotplanszy";
+var IMIE_ROBOTA = "Robot";
+var AWATAR_ROBOTA = "madrala";
 
 // Port i publiczny adres można podać z zewnątrz, gdy gra jest w internecie.
 var PORT = Number(process.env.PORT) || 8081;
@@ -83,7 +89,7 @@ var probyKodu = [];
 // Nowe rzeczy (punkty, obrazek gracza, statystyki) dopisuj tutaj albo w funkcjach
 // poniżej, które dostają `gra`. Nie trzymaj ich obok, na całym serwerze.
 function pustaGra(kod) {
-  return {
+  var gra = {
     kod: kod,
     etap: "poczekalnia",
     tryb: "klasyczna",
@@ -102,6 +108,31 @@ function pustaGra(kod) {
     sluchacze: Object.create(null),
     ostatnio: Date.now()
   };
+  losujFale(gra);
+  return gra;
+}
+
+// Małe fale na morzu. Nowa gra dostaje nowe miejsca i nowe wielkości.
+var WIELKOSCI_FAL = ["mala", "srednia", "duza"];
+var ILE_FAL = { klasyczna: 9, szybka: 6 };
+
+function losujFale(gra) {
+  var ilePolPlanszy = ilePol(gra);
+  var ile = ILE_FAL[gra.tryb] || 9;
+  var zajete = {};
+  var fale = [];
+  var proby = 0;
+  while (fale.length < ile && proby < ilePolPlanszy * 3) {
+    proby++;
+    var pole = Math.floor(Math.random() * ilePolPlanszy);
+    if (zajete[pole]) continue;
+    zajete[pole] = true;
+    fale.push({
+      pole: pole,
+      wielkosc: WIELKOSCI_FAL[Math.floor(Math.random() * WIELKOSCI_FAL.length)]
+    });
+  }
+  gra.fale = fale;
 }
 
 function idDobre(id) {
@@ -227,9 +258,33 @@ function zostaloStatkow(g) {
 function tylkoPolaczeni(gra) {
   var lista = [];
   for (var i = 0; i < gra.gracze.length; i++) {
-    if (gra.gracze[i].online) lista.push(gra.gracze[i]);
+    // Robot nie ma telefonu, ale zostaje w grze.
+    if (gra.gracze[i].online || gra.gracze[i].robot) lista.push(gra.gracze[i]);
   }
   gra.gracze = lista;
+}
+
+// Podgląd gry (nie zwykły serwer w domu) może posadzić robota.
+function robotDostepny() {
+  return robotLogika.podgladZRobotem(process.env, PORT);
+}
+
+// Ile robot czeka między strzałami, żeby było widać plusk. Testy dają 0.
+function pauzaRobota() {
+  if (process.env.STATKI_ROBOT_PAUZA === "0") return 0;
+  var n = Number(process.env.STATKI_ROBOT_PAUZA);
+  if (process.env.STATKI_ROBOT_PAUZA && isFinite(n) && n >= 0) return n;
+  return 700;
+}
+
+function zatrzymajRobota(gra) {
+  if (!gra.timerRobota) return;
+  clearTimeout(gra.timerRobota);
+  gra.timerRobota = null;
+}
+
+function znajdzRobota(gra) {
+  return znajdz(gra, ID_ROBOTA);
 }
 
 function zapiszWDzienniku(gra, tekst) {
@@ -247,6 +302,7 @@ function ktoSlucha(gra) {
 // ----- Ruchy graczy (zawsze w jednej, wskazanej grze) -----
 function wykonaj(gra, id, akcja) {
   if (!idDobre(id)) return "Nie wiem, kim jesteś";
+  if (id === ID_ROBOTA) return "Robot gra sam";
   if (akcja.typ === "dolacz") return dolacz(gra, id, akcja.imie, akcja.awatar);
   if (akcja.typ === "odNowa") return odNowa(gra, id);
   if (akcja.typ === "wyjdz") return wyjdz(gra, id);
@@ -302,6 +358,7 @@ function zmienTryb(gra, nowy) {
   if (!zasady.TRYBY.hasOwnProperty(nowy)) return "Nie ma takiego rodzaju gry";
   if (gra.tryb === nowy) return "";
   gra.tryb = nowy;
+  losujFale(gra);
   for (var i = 0; i < gra.gracze.length; i++) wyczyscPlansze(gra, gra.gracze[i]);
   zapiszWDzienniku(gra, "⚙️ Gramy w wersję: " + tryb(gra).nazwa + " (" + tryb(gra).opis + ")");
   return "";
@@ -330,8 +387,80 @@ function zmienRundy(gra, ile) {
   return "";
 }
 
+function dodajRobota(gra) {
+  var jest = znajdzRobota(gra);
+  if (jest) return jest;
+  var graczRobot = {
+    id: ID_ROBOTA,
+    nr: gra.nastepnyNumer++,
+    imie: IMIE_ROBOTA,
+    awatar: AWATAR_ROBOTA,
+    online: true,
+    offlineOd: 0,
+    widz: false,
+    robot: true
+  };
+  wyczyscPlansze(gra, graczRobot);
+  gra.gracze.push(graczRobot);
+  zapiszWDzienniku(gra, "🤖 Robot siada do gry");
+  return graczRobot;
+}
+
+// Robot stawia statki sam, od razu gdy zaczyna się ustawianie.
+function ustawRobota(gra) {
+  var graczRobot = znajdzRobota(gra);
+  if (!graczRobot || graczRobot.gotowy) return;
+  var lista = [];
+  for (var proba = 0; proba < 30 && lista.length === 0; proba++) lista = zasady.losujFlote(tryb(gra));
+  if (!lista.length) {
+    zapiszWDzienniku(gra, "🤖 Robot nie umie ustawić statków");
+    return;
+  }
+  ustaw(gra, graczRobot, lista);
+}
+
+function wybierzRuchRobota(gra, graczRobot) {
+  var rozmiar = tryb(gra).rozmiar;
+  var polowanie = [];
+  var losowe = [];
+  for (var i = 0; i < gra.gracze.length; i++) {
+    var g = gra.gracze[i];
+    if (g === graczRobot || g.widz || g.odpadl) continue;
+    if (zostaloStatkow(g) === 0) continue;
+    var pole = robotLogika.wybierzPoleRobota(g.strzaly, rozmiar);
+    if (pole < 0) continue;
+    var ruch = { cel: g.nr, pole: pole };
+    if (robotLogika.czyPoluje(g.strzaly, rozmiar)) polowanie.push(ruch);
+    else losowe.push(ruch);
+  }
+  var lista = polowanie.length ? polowanie : losowe;
+  if (!lista.length) return null;
+  return lista[Math.floor(Math.random() * lista.length)];
+}
+
+// Po krótkiej przerwie robot strzela, jeśli to jego kolej. Trafienie = strzela dalej.
+function ruszRobota(gra) {
+  if (!gra.zRobotem || !robotDostepny()) return;
+  if (gra.timerRobota) return;
+  if (gra.etap !== "bitwa") return;
+  var graczRobot = znajdzRobota(gra);
+  if (!graczRobot || graczRobot.odpadl || gra.tura !== graczRobot.nr) return;
+  var kod = gra.kod;
+  gra.timerRobota = setTimeout(function () {
+    gra.timerRobota = null;
+    if (lobby[kod] !== gra) return;
+    if (gra.etap !== "bitwa" || gra.tura !== graczRobot.nr) return;
+    var ruch = wybierzRuchRobota(gra, graczRobot);
+    if (!ruch) return;
+    var blad = strzal(gra, graczRobot, ruch.cel, ruch.pole);
+    if (blad) return;
+    if (lobby[kod] === gra) rozeslij(gra);
+  }, pauzaRobota());
+}
+
 function start(gra) {
   if (gra.etap !== "poczekalnia") return "Gra już trwa";
+  zatrzymajRobota(gra);
   tylkoPolaczeni(gra);
   if (gra.gracze.length < 2) return "Potrzeba co najmniej dwóch graczy";
   for (var i = 0; i < gra.gracze.length; i++) {
@@ -345,6 +474,7 @@ function start(gra) {
   gra.runda = 1;
   gra.kolejka = [];
   zapiszWDzienniku(gra, "🚢 Ustawiamy statki!");
+  if (gra.zRobotem) ustawRobota(gra);
   return "";
 }
 
@@ -381,6 +511,7 @@ function sprawdzCzyWszyscyGotowi(gra) {
   } else {
     zapiszWDzienniku(gra, "⚓ Bitwa! Zaczyna " + pierwszy.imie);
   }
+  ruszRobota(gra);
 }
 
 function strzal(gra, ja, celNr, pole) {
@@ -439,6 +570,7 @@ function strzal(gra, ja, celNr, pole) {
   }
   if (!naPunkty(gra) && sprawdzKoniec(gra)) return "";
   if (wynik === "pudlo") nastepnaTura(gra);  // trafienie = strzelasz jeszcze raz
+  ruszRobota(gra);
   return "";
 }
 
@@ -573,6 +705,7 @@ function zakonczNaPunkty(gra, powod) {
 function usun(gra, ja, nr) {
   var g = gracz(gra, nr);
   if (!g || g === ja) return "";
+  if (g.robot) return "Robota nie da się usunąć";
   if (g.online || Date.now() - g.offlineOd < SEKUNDY_DO_USUNIECIA * 1000) return "Ten gracz jest jeszcze połączony";
   zapiszWDzienniku(gra, "🚪 " + g.imie + " wypada z gry");
   if (gra.etap === "bitwa") {
@@ -591,6 +724,7 @@ function usun(gra, ja, nr) {
 
 function nowaGra(gra) {
   if (gra.etap !== "koniec") return "Gra jeszcze trwa";
+  zatrzymajRobota(gra);
   tylkoPolaczeni(gra);
   for (var i = 0; i < gra.gracze.length; i++) {
     gra.gracze[i].widz = false;
@@ -600,6 +734,7 @@ function nowaGra(gra) {
   gra.ostatni = null;
   gra.runda = 1;
   gra.kolejka = [];
+  losujFale(gra);
   zapiszWDzienniku(gra, "🔄 Nowa gra! Czekamy na start");
   return "";
 }
@@ -612,9 +747,13 @@ function odNowa(gra, id) {
     return "Najpierw dołącz do gry";
   }
   if (ja.widz) return "Teraz tylko gracze mogą zacząć od nowa";
+  if (ja.robot) return "Robot nie zaczyna od nowa";
+  zatrzymajRobota(gra);
   var imie = ja.imie;
   var lista = [];
+  var bylaZRobotem = !!gra.zRobotem;
   for (var i = 0; i < gra.gracze.length; i++) {
+    if (gra.gracze[i].robot) continue;
     lista.push({ id: gra.gracze[i].id, imie: gra.gracze[i].imie, awatar: gra.gracze[i].awatar || "" });
   }
   // Kto już wcześniej nie nacisnął Gram!, zostaje na liście (inaczej telefon sam by wrócił)
@@ -634,7 +773,12 @@ function odNowa(gra, id) {
   gra.ostatni = null;
   gra.runda = 1;
   gra.kolejka = [];
+  losujFale(gra);
   zapiszWDzienniku(gra, "🔁 " + imie + " zaczyna od nowa. Kto gra, naciska Gram!");
+  if (bylaZRobotem && robotDostepny()) {
+    gra.zRobotem = true;
+    dodajRobota(gra);
+  }
   return "";
 }
 
@@ -808,10 +952,13 @@ function widokDla(gra, id, odpowiedz) {
       punkty: g.punkty || 0,
       trafienia: g.trafienia || 0,
       oddane: g.oddane || 0,
-      pola: pola
+      pola: pola,
+      robot: !!g.robot
     });
   }
   return {
+    robot: robotDostepny(),
+    zRobotem: !!gra.zRobotem,
     kod: gra.kod,
     etap: gra.etap,
     tryb: gra.tryb,
@@ -829,6 +976,7 @@ function widokDla(gra, id, odpowiedz) {
     statystyki: widokStatystyk(gra),
     adresy: adresyDla(odpowiedz),
     sekundyDoUsuniecia: SEKUNDY_DO_USUNIECIA,
+    fale: gra.fale || [],
     gracze: gracze
   };
 }
@@ -873,6 +1021,17 @@ function utworzLobby(kod) {
   lobby[kod] = pustaGra(kod);
   console.log("🆕 Nowa gra " + kod);
   return { ok: true, kod: kod };
+}
+
+function grajZRobotem(surowy) {
+  if (!robotDostepny()) return { blad: "Tu nie ma robota. Zaproś kogoś do gry." };
+  var wynik = zalozLobby(surowy);
+  if (wynik.blad) return wynik;
+  var gra = lobby[wynik.kod];
+  gra.zRobotem = true;
+  dodajRobota(gra);
+  rozeslij(gra);
+  return wynik;
 }
 
 function zalozLobby(surowy) {
@@ -921,10 +1080,11 @@ function zaDuzoKodow() {
 
 function obsluz(akcja) {
   var typ = String(akcja.typ || "");
-  if (typ === "noweLobby" || typ === "sprawdzKod") {
+  if (typ === "noweLobby" || typ === "sprawdzKod" || typ === "grajZRobotem") {
     if (zaDuzoKodow()) return { blad: "Za dużo prób. Poczekaj chwilę." };
   }
   if (typ === "noweLobby") return zalozLobby(akcja.kod);
+  if (typ === "grajZRobotem") return grajZRobotem(akcja.kod);
   if (typ === "sprawdzKod") return sprawdzKod(akcja.kod);
   var kod = zasady.oczyscKod(akcja.kod);
   var gra = lobby[kod];
@@ -951,7 +1111,6 @@ function piszDoPolaczen(tresc) {
   for (var i = 0; i < goscie.length; i++) pisz(goscie[i], tresc);
 }
 
-// ----- Serwer -----
 function nazwaHosta(zadanie) {
   var host = String(zadanie.headers.host || "").toLowerCase();
   if (host.charAt(0) === "[") {
@@ -971,6 +1130,15 @@ function odmow(odpowiedz) {
   odpowiedz.end("Zły adres");
 }
 
+function ileOtwartych() {
+  var ile = goscie.length;
+  for (var kod in lobby) {
+    for (var id in lobby[kod].sluchacze) ile++;
+  }
+  return ile;
+}
+
+// ----- Serwer -----
 var serwer = http.createServer(function (zadanie, odpowiedz) {
   if (!hostDozwolony(zadanie)) return odmow(odpowiedz);
   var adresStrony = new URL(zadanie.url, "http://localhost");
@@ -980,14 +1148,6 @@ var serwer = http.createServer(function (zadanie, odpowiedz) {
 });
 
 // Przeglądarka otwiera stałe połączenie i czeka na wiadomości
-function ileOtwartych() {
-  var ile = goscie.length;
-  for (var kod in lobby) {
-    for (var id in lobby[kod].sluchacze) ile++;
-  }
-  return ile;
-}
-
 function polaczGracza(adresStrony, zadanie, odpowiedz) {
   if (ileOtwartych() >= MAX_OTWARTYCH) {
     odpowiedz.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
@@ -1008,7 +1168,9 @@ function polaczGracza(adresStrony, zadanie, odpowiedz) {
 
   var gra = kod ? lobby[kod] : null;
   if (!gra) {
-    var wiadomosc = kod ? { brakGry: true, kod: kod, tekst: komunikatKodu(kod) } : { ekran: "start" };
+    var wiadomosc = kod
+      ? { brakGry: true, kod: kod, tekst: komunikatKodu(kod), robot: robotDostepny() }
+      : { ekran: "start", robot: robotDostepny() };
     pisz(odpowiedz, "event: stan\ndata: " + JSON.stringify(wiadomosc) + "\n\n");
     goscie.push(odpowiedz);
     zadanie.on("close", function () {

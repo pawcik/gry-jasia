@@ -498,7 +498,8 @@ function uruchom() {
       PORT: String(PORT),
       SEKUNDY_PUSTEGO_LOBBY: "3",
       LIMIT_PROB_KODU: "1000",
-      PUBLICZNY_ADRES: "https://gra.example:443"
+      PUBLICZNY_ADRES: "https://gra.example:443",
+      STATKI_PODGLAD: ""
     }),
     stdio: ["ignore", "pipe", "pipe"]
   });
